@@ -206,3 +206,4 @@ textarea.paper{min-height:120px}
 .ptable .ghost{min-height:36px;padding:0 10px;font-size:14px}
 .planMark{display:flex;flex-direction:column;gap:8px;border:2px solid var(--text);border-radius:10px;padding:10px 12px}
 .planMark .ghost{align-self:flex-start}
+.newsite #siteRe{align-self:flex-start}

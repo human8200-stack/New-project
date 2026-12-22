@@ -3,7 +3,7 @@
    글 규칙은 서버의 netlify/lib/prompt.mjs 한 곳에 있어요. 여기에는 화면과 마지막 안전 점검만 있어요. */
 (function () {
 "use strict";
-const APP_VERSION = "1.7.0 (2026-12-22, 글 계획)";
+const APP_VERSION = "1.7.1 (2026-12-22, 세 단계 폴더·새 현장 폴더 찾기)";
 // 마우스가 있는 컴퓨터인지 (컴퓨터에서만 [그림과 글 함께 복사]가 보여요. 휴대폰은 그대로)
 const IS_PC = (() => { try { return matchMedia("(pointer: fine) and (hover: hover)").matches; } catch (_) { return false; } })();
 const $ = s => document.querySelector(s);
@@ -264,9 +264,9 @@ async function idbSet(k, v) { try { await idb("put", k, v); } catch (_) {} }
 function fldInfo(t) { $("#fldInfo").textContent = t || ""; }
 function fldPaint() {
   $("#fldGet").textContent = fldDir ? "폴더에서 새 사진 가져오기" : "사진 폴더 연결하기";
-  $("#fldPick").hidden = !fldDir; $("#fldAll").hidden = !fldDir;
+  $("#fldPick").hidden = !fldDir; $("#fldAll").hidden = !fldDir; $("#fldRe").hidden = !fldDir;
   $("#fldAiNote").hidden = !(mode === "live" && code && aiKey());
-  const off = shrinking > 0 || busy || fldBusy; $("#fldGet").disabled = off; $("#fldPick").disabled = off; $("#fldAll").disabled = off;
+  const off = shrinking > 0 || busy || fldBusy; $("#fldGet").disabled = off; $("#fldPick").disabled = off; $("#fldAll").disabled = off; $("#fldRe").disabled = off;
   if (!$("#setupBox").hidden || (!fldDir && IS_PC && mode === "live")) paintSetup();
   if (!$("#fldInfo").textContent) fldInfo(fldDir ? "연결된 폴더: " + fldDir.name + (fldSeen.length ? " · 아직 넣지 않은 사진만 보여요." : "")
     : "현장 사진을 모아 두는 폴더를 한 번 정해 두면, 다음부터 새 사진만 골라 가져와요.");
@@ -274,7 +274,11 @@ function fldPaint() {
 async function fldChoose() {
   try { fldDir = await window.showDirectoryPicker({ id: "artplay-photos", mode: "read" }); }
   catch (e) { if (e && e.name !== "AbortError") fldInfo("폴더를 열 수 없었어요. 다른 폴더를 골라 주세요."); return false; }
-  fldSeen = []; await idbSet("dir", fldDir); await idbSet("seen", []); fldInfo(""); fldPaint(); return true;
+  fldSeen = []; await idbSet("dir", fldDir); await idbSet("seen", []);
+  // 처음 연결할 때 있던 현장 폴더 = "이미 있던 현장" (옛 현장이 줄줄이 뜨지 않게). 그 뒤 새로 만든 현장 폴더는 날짜와 상관없이 뜬다
+  try { siteBase = new Set(await fldTopDirs()); } catch (_) { siteBase = new Set(); }
+  await idbSet("sites", [...siteBase]);
+  fldInfo(""); fldPaint(); return true;
 }
 async function fldAllowed() {
   const o = { mode: "read" };
@@ -283,17 +287,34 @@ async function fldAllowed() {
     return (await fldDir.requestPermission(o)) === "granted";
   } catch (_) { return false; }
 }
-async function fldScan(all) {
-  const out = [], seen = new Set(all ? [] : fldSeen);
-  const walk = async (dir, path, depth) => {
-    for await (const h of dir.values()) {
-      if (h.kind === "file" && FLD_EXT.test(h.name)) {
-        try { const f = await h.getFile(), p = path + h.name; if (!seen.has(fldKey(p, f))) out.push({ f, path: p }); } catch (_) {}
-      } else if (h.kind === "directory" && depth < 1 && !h.name.startsWith(".")) await walk(h, path + h.name + "/", depth + 1);
+/* 폴더 읽기 기준 (1.7.1, 회장님: "폴더를 더 세분화했더니 새 현장 사진이 다 안 보여")
+   사진 폴더 → 현장 폴더 → 안쪽 폴더 세 단계까지 (예: 현장/주방/전/사진.jpg). [새 사진 가져오기]·새 현장 찾기·글 계획 모두 같은 기준.
+   너무 큰 폴더에서 멈추지 않게 한 번에 사진 FLD_SCAN_FILES장·폴더 FLD_SCAN_DIRS개까지만 보고, 넘으면 fldOver로 알린다. */
+const FLD_DEPTH = 3, FLD_SCAN_FILES = 3000, FLD_SCAN_DIRS = 300;
+const FLD_OVER_MSG = "폴더가 커서 사진 " + FLD_SCAN_FILES + "장·폴더 " + FLD_SCAN_DIRS + "개까지만 봤어요. 다 올린 현장 폴더는 사진 폴더 밖으로 옮겨 주세요.";
+let fldOver = false;
+async function fldWalk(dir, path, depth, maxDepth, lim, onFile) {
+  for await (const h of dir.values()) {
+    if (lim.over) return;
+    if (h.kind === "file" && FLD_EXT.test(h.name)) {
+      if (++lim.files > FLD_SCAN_FILES) { lim.over = true; return; }
+      try { await onFile(await h.getFile(), path + h.name); } catch (_) {}
+    } else if (h.kind === "directory" && depth < maxDepth && !h.name.startsWith(".")) {
+      if (++lim.dirs > FLD_SCAN_DIRS) { lim.over = true; return; }
+      await fldWalk(h, path + h.name + "/", depth + 1, maxDepth, lim, onFile);
     }
-  };
-  await walk(fldDir, "", 0);
+  }
+}
+async function fldScan(all) {
+  const out = [], seen = new Set(all ? [] : fldSeen), lim = { files: 0, dirs: 0, over: false };
+  await fldWalk(fldDir, "", 0, 1 + FLD_DEPTH, lim, (f, p) => { if (!seen.has(fldKey(p, f))) out.push({ f, path: p }); });
+  fldOver = lim.over;
   out.sort((a, b) => a.f.lastModified - b.f.lastModified);
+  return out;
+}
+// 사진 폴더 바로 안의 현장 폴더 이름들
+async function fldTopDirs() {
+  const out = []; for await (const h of fldDir.values()) if (h.kind === "directory" && !h.name.startsWith(".")) out.push(h.name);
   return out;
 }
 // 파일 시각으로 나누기: 6시간 넘게 떨어지면 다른 묶음. 묶음이 3개 이상이면 첫 묶음 전, 끝 묶음 후, 가운데 공사 중.
@@ -535,9 +556,10 @@ async function fldOpen(all) {
     fldInfo("폴더를 살펴보는 중…");
     let list;
     try { list = await fldScan(all); } catch (_) { fldInfo("폴더를 읽지 못했어요. [폴더 바꾸기]로 다시 골라 주세요."); return; }
-    if (!list.length) { fldInfo(all ? "폴더에 사진이 없어요." : "새 사진이 없어요. (아직 넣지 않은 사진만 보여요 — 넣었던 사진까지 보려면 [전체 다시 보기])"); return; }
+    if (!list.length) { fldInfo(fldOver ? FLD_OVER_MSG : all ? "폴더에 사진이 없어요." : "새 사진이 없어요. (아직 넣지 않은 사진만 보여요 — 넣었던 사진까지 보려면 [전체 다시 보기])"); return; }
     siteWant = null;
     await fldShow(list, all ? "폴더의 모든 사진" : "폴더의 새 사진");
+    if (fldOver) fldInfo(FLD_OVER_MSG);
   } finally { fldBusy = false; fldPaint(); }
 }
 // 고를 사진 목록을 살펴보고(묶기·AI) 고르기 창을 연다 (fldBusy는 부르는 쪽이 켠다)
@@ -577,11 +599,14 @@ async function setupFolder() {
   if (!FLD_OK) return;
   $("#fldBox").hidden = false;
   const d = await idbGet("dir"); if (d && d.kind === "directory") { fldDir = d; const sv = await idbGet("seen"); fldSeen = Array.isArray(sv) ? sv : []; }
+  const sb = await idbGet("sites"); siteBase = Array.isArray(sb) ? new Set(sb) : null; // null = 1.7.0 이전부터 쓰던 노트북 (siteCheck에서 처음 한 번 정함)
   fldPaint();
   $("#fldGet").addEventListener("click", () => fldOpen(false));
   $("#fldAll").addEventListener("click", () => fldOpen(true));
   $("#fldPick").addEventListener("click", async () => { if (await fldChoose()) fldOpen(); });
   $("#fldPut").addEventListener("click", fldPut);
+  $("#fldRe").addEventListener("click", siteRecheck);
+  $("#siteRe").addEventListener("click", siteRecheck);
   $("#fldAllOn").addEventListener("click", () => { fldItems.forEach(x => { x.on = true; }); fldRender(); });
   $("#fldAllRep").addEventListener("click", () => { fldGroups.forEach(G => { G.items.forEach(x => { x.on = false; }); G.rep.on = true; }); fldRender(); });
   $("#fldAllOff").addEventListener("click", () => { fldItems.forEach(x => { x.on = false; }); fldRender(); });
@@ -599,7 +624,8 @@ async function setupFolder() {
    폴더를 볼 허락이 없으면 [폴더 보기 허용] 버튼만 보여 준다 (허락은 누를 때만 물을 수 있음). */
 const SITE_GAP = 20e3; // 20초 안에 또 찾지 않는다
 const SITE_DAYS = 14, SITE_MAX = 5; // 폴더를 처음 연결해도 지난 현장이 줄줄이 뜨지 않게: 최근 14일 안 사진이 있는 현장만, 최대 5곳
-let siteAt = 0, siteWant = null, siteRun = false;
+let siteAt = 0, siteWant = null, siteRun = false, siteBase = null; // siteBase: "이미 있던 현장" 폴더 이름 (IndexedDB "sites")
+// 돌려주는 값: 띄운 새 현장 수 (찾지 못하고 그냥 돌아가면 undefined)
 async function siteCheck(force) {
   planPaint();
   if (!FLD_OK || !fldDir || siteRun || busy || shrinking > 0 || fldBusy || $("#app").hidden) return;
@@ -616,10 +642,29 @@ async function siteCheck(force) {
       if (!by.has(name)) by.set(name, []);
       by.get(name).push(x);
     });
+    // 1.7.0 이전부터 쓰던 노트북: 지금 있는 폴더를 "이미 있던 현장"으로 잡되, 글 계획에 없고 아직 안 넣은 사진이 있는 폴더는
+    // 새 현장으로 남겨 한 번은 보이게 한다 (회장님: 새 현장이 안 보인다). 안 올릴 곳은 [숨기기]
+    if (!siteBase) {
+      let tops = []; try { tops = await fldTopDirs(); } catch (_) {}
+      siteBase = new Set(tops.filter(n => planned.has(n) || !by.has(n)));
+      await idbSet("sites", [...siteBase]);
+    }
     const cut = Date.now() - SITE_DAYS * 864e5, last = S => Math.max(...S.items.map(x => x.f.lastModified));
-    sitePaint([...by.entries()].map(([name, items]) => ({ name, items: S_new(name, items) })).filter(S => S.items.length && last(S) >= cut)
-      .sort((a, b) => last(b) - last(a)).slice(0, SITE_MAX));
+    // 새로 만든 현장 폴더(이미 있던 현장이 아님)는 파일 날짜와 상관없이, 이미 있던 폴더는 최근 14일 안 사진만
+    const isNew = S => !!S.name && !siteBase.has(S.name) && !planned.has(S.name);
+    const sites = [...by.entries()].map(([name, items]) => ({ name, items: S_new(name, items) })).filter(S => S.items.length && (isNew(S) || last(S) >= cut))
+      .sort((a, b) => (isNew(b) - isNew(a)) || (last(b) - last(a))).slice(0, SITE_MAX);
+    sitePaint(sites);
+    return sites.length;
   } finally { siteRun = false; }
+}
+// [다시 찾기]·[새로 고침]: 기다리지 않고 바로 다시 찾고, 결과를 알려 준다
+async function siteRecheck() {
+  if (!fldDir) { fldInfo("사진 폴더를 먼저 연결해 주세요."); return; }
+  if (!(await fldAllowed())) { fldInfo("폴더를 볼 수 있게 허용해 주세요."); return; }
+  fldInfo("새 현장 찾는 중…");
+  const n = await siteCheck(true);
+  fldInfo(n == null ? "지금은 다른 일을 하는 중이에요. 잠시 뒤 다시 눌러 주세요." : (n ? "새 현장 " + n + "곳이 맨 위에 있어요." : "새 현장이 없어요. 전부터 있던 현장의 새 사진은 [폴더에서 새 사진 가져오기]로 가져와요.") + (fldOver ? " " + FLD_OVER_MSG : ""));
 }
 function dayText(t) { const d = new Date(t); return (d.getMonth() + 1) + "/" + d.getDate(); }
 function sitePaint(sites) {
@@ -630,9 +675,11 @@ function sitePaint(sites) {
     b.addEventListener("click", async () => { if (await fldAllowed()) siteCheck(true); });
     list.appendChild(b);
     $("#siteInfo").textContent = "크롬이 \"폴더를 볼까요?\"라고 물으면 [이 사이트에서 항상 허용]을 누르면 다음부터 안 물어요.";
+    $("#siteRe").hidden = true;
     box.hidden = false; return;
   }
   if (!sites.length) { box.hidden = true; return; }
+  $("#siteRe").hidden = false;
   $("#siteHead").textContent = "새 현장 사진이 있어요";
   sites.forEach(S => {
     const row = document.createElement("div"); row.className = "site";
@@ -649,7 +696,8 @@ function sitePaint(sites) {
     hide.addEventListener("click", () => siteHide(S));
     row.append(m, go, hide); list.appendChild(row);
   });
-  $("#siteInfo").textContent = "최근 " + SITE_DAYS + "일 안에 사진이 들어온 현장만 보여요. 현장마다 폴더를 따로 만들고 이름에 종류를 넣으면(예: 1215 반포 아파트 34평 주방, 카페 성수 18평) 집/상점·공간·평수를 채워요. 사진은 현장 폴더 바로 안에 두세요.";
+  $("#siteInfo").textContent = "새로 만든 현장 폴더는 사진 날짜와 상관없이 보여요. 전부터 있던 현장은 최근 " + SITE_DAYS + "일 안에 사진이 들어왔을 때만 보여요. 현장마다 폴더를 따로 만들고 이름에 종류를 넣으면(예: 1215 반포 아파트 34평 주방, 카페 성수 18평) 집/상점·공간·평수를 채워요. 현장 폴더 안은 주방·전·후처럼 세 단계까지 나눠도 돼요."
+    + (fldOver ? " " + FLD_OVER_MSG : "");
   box.hidden = false;
 }
 // 이미 블로그에 올렸거나 안 올릴 현장: 그 사진을 "넣은 사진"으로 적어 다시 뜨지 않게 ([전체 다시 보기]로는 보여요)
@@ -750,16 +798,11 @@ async function planDirs() {
   for await (const h of fldDir.values()) if (h.kind === "directory" && !h.name.startsWith(".")) out.push(h);
   return out.sort((a, b) => a.name.localeCompare(b.name, "ko"));
 }
-// 집 폴더 안 사진 (안쪽 폴더 두 단계까지). 경로는 사진 폴더 기준 "집/안쪽/파일" (fldScan과 같은 모양)
+// 집 폴더 안 사진 (안쪽 폴더 세 단계까지, fldScan과 같은 기준). 경로는 사진 폴더 기준 "집/안쪽/파일" (fldScan과 같은 모양)
 async function planScanHouse(dir) {
-  const out = [];
-  const walk = async (d, path, depth) => {
-    for await (const h of d.values()) {
-      if (h.kind === "file" && FLD_EXT.test(h.name)) { try { out.push({ f: await h.getFile(), path: path + h.name }); } catch (_) {} }
-      else if (h.kind === "directory" && depth < 2 && !h.name.startsWith(".")) await walk(h, path + h.name + "/", depth + 1);
-    }
-  };
-  await walk(dir, dir.name + "/", 0);
+  const out = [], lim = { files: 0, dirs: 0, over: false };
+  await fldWalk(dir, dir.name + "/", 0, FLD_DEPTH, lim, (f, p) => { out.push({ f, path: p }); });
+  if (lim.over) fldOver = true;
   out.sort((a, b) => a.f.lastModified - b.f.lastModified);
   return out;
 }
@@ -840,7 +883,7 @@ async function planBuild(old) {
   const body = $("#planBody"); body.textContent = ""; $("#planTitle").textContent = "글 계획 만들기";
   const info = el("p", "small", "집 폴더를 읽는 중…"); body.appendChild(info); openSheet("#planSheet");
   if (!(await fldAllowed())) { info.textContent = "사진 폴더를 볼 수 있게 허용해 주세요. 크롬이 물으면 [허용]을 누르고 다시 열어 주세요."; return; }
-  const houses = [];
+  const houses = []; fldOver = false;
   try {
     const dirs = await planDirs();
     for (let i = 0; i < dirs.length; i++) {
@@ -862,6 +905,7 @@ async function planBuild(old) {
 function planBuildPaint() {
   const body = $("#planBody"); body.textContent = "";
   body.appendChild(el("p", "small", "사진 폴더 \"" + fldDir.name + "\"에서 집 폴더 " + pb.houses.length + "곳을 찾았어요 (날짜 상관없이 모두). 집마다 한 번만 골라 주세요. 게시 동의와 협찬·할인은 법과 고객 약속이라 꼭 직접 골라야 해요. 폴더 바로 안에 있는 사진은 넣지 않아요."));
+  if (fldOver) body.appendChild(el("p", "warnmsg", FLD_OVER_MSG));
   pb.houses.forEach(h => body.appendChild(planHouseCard(h)));
   const sch = el("div", "phouse");
   sch.appendChild(el("p", "lbl", "올리는 요일과 시작 날짜"));
