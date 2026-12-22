@@ -3,7 +3,7 @@
    글 규칙은 서버의 netlify/lib/prompt.mjs 한 곳에 있어요. 여기에는 화면과 마지막 안전 점검만 있어요. */
 (function () {
 "use strict";
-const APP_VERSION = "1.7.2 (2026-12-22, 새 현장 먼저 읽기)";
+const APP_VERSION = "1.7.3 (2026-12-22, 모든 현장 보기)";
 // 마우스가 있는 컴퓨터인지 (컴퓨터에서만 [그림과 글 함께 복사]가 보여요. 휴대폰은 그대로)
 const IS_PC = (() => { try { return matchMedia("(pointer: fine) and (hover: hover)").matches; } catch (_) { return false; } })();
 const $ = s => document.querySelector(s);
@@ -264,9 +264,9 @@ async function idbSet(k, v) { try { await idb("put", k, v); } catch (_) {} }
 function fldInfo(t) { $("#fldInfo").textContent = t || ""; }
 function fldPaint() {
   $("#fldGet").textContent = fldDir ? "폴더에서 새 사진 가져오기" : "사진 폴더 연결하기";
-  $("#fldPick").hidden = !fldDir; $("#fldAll").hidden = !fldDir; $("#fldRe").hidden = !fldDir;
+  $("#fldPick").hidden = !fldDir; $("#fldAll").hidden = !fldDir; $("#fldRe").hidden = !fldDir; $("#fldSites").hidden = !fldDir;
   $("#fldAiNote").hidden = !(mode === "live" && code && aiKey());
-  const off = shrinking > 0 || busy || fldBusy; $("#fldGet").disabled = off; $("#fldPick").disabled = off; $("#fldAll").disabled = off; $("#fldRe").disabled = off;
+  const off = shrinking > 0 || busy || fldBusy; $("#fldGet").disabled = off; $("#fldPick").disabled = off; $("#fldAll").disabled = off; $("#fldRe").disabled = off; $("#fldSites").disabled = off;
   if (!$("#setupBox").hidden || (!fldDir && IS_PC && mode === "live")) paintSetup();
   if (!$("#fldInfo").textContent) fldInfo(fldDir ? "연결된 폴더: " + fldDir.name + (fldSeen.length ? " · 아직 넣지 않은 사진만 보여요." : "")
     : "현장 사진을 모아 두는 폴더를 한 번 정해 두면, 다음부터 새 사진만 골라 가져와요.");
@@ -275,9 +275,8 @@ async function fldChoose() {
   try { fldDir = await window.showDirectoryPicker({ id: "artplay-photos", mode: "read" }); }
   catch (e) { if (e && e.name !== "AbortError") fldInfo("폴더를 열 수 없었어요. 다른 폴더를 골라 주세요."); return false; }
   fldSeen = []; await idbSet("dir", fldDir); await idbSet("seen", []);
-  // 처음 연결할 때 있던 현장 폴더 = "이미 있던 현장" (옛 현장이 줄줄이 뜨지 않게). 그 뒤 새로 만든 현장 폴더는 날짜와 상관없이 뜬다
-  try { siteBase = new Set(await fldTopDirs()); } catch (_) { siteBase = new Set(); }
-  await idbSet("sites", [...siteBase]);
+  // "이미 있던 현장"은 첫 찾기(siteCheck)에서 정한다 (1.7.3): 글 계획에 없고 안 넣은 사진이 있는 폴더는 새 현장으로 보여 준다
+  siteBase = null; siteDone = new Set(); await idbSet("sites", null); await idbSet("sitesDone", []);
   fldInfo(""); fldPaint(); return true;
 }
 async function fldAllowed() {
@@ -616,7 +615,10 @@ async function setupFolder() {
   if (!FLD_OK) return;
   $("#fldBox").hidden = false;
   const d = await idbGet("dir"); if (d && d.kind === "directory") { fldDir = d; const sv = await idbGet("seen"); fldSeen = Array.isArray(sv) ? sv : []; }
-  const sb = await idbGet("sites"); siteBase = Array.isArray(sb) ? new Set(sb) : null; // null = 1.7.0 이전부터 쓰던 노트북 (siteCheck에서 처음 한 번 정함)
+  const sb = await idbGet("sites"), sd = await idbGet("sitesDone"), sv = await idbGet("sitesVer");
+  siteDone = new Set(Array.isArray(sd) ? sd : []);
+  // null = 기록 없음 또는 1.7.3 전에 잡은 기록 → siteCheck에서 다시 정한다 (1.7.1·1.7.2가 처음 볼 때 있던 폴더를 모두 옛 현장으로 잡아, 사진을 옮긴 새 현장이 숨던 문제)
+  siteBase = Array.isArray(sb) && sv === SITE_VER ? new Set(sb) : null;
   fldPaint();
   $("#fldGet").addEventListener("click", () => fldOpen(false));
   $("#fldAll").addEventListener("click", () => fldOpen(true));
@@ -624,6 +626,8 @@ async function setupFolder() {
   $("#fldPut").addEventListener("click", fldPut);
   $("#fldRe").addEventListener("click", siteRecheck);
   $("#siteRe").addEventListener("click", siteRecheck);
+  $("#siteAllBtn").addEventListener("click", () => { siteAll = !siteAll; siteRecheck(); });
+  $("#fldSites").addEventListener("click", async () => { siteAll = true; await siteRecheck(); $("#siteBox").scrollIntoView({ behavior: "smooth", block: "start" }); });
   $("#fldAllOn").addEventListener("click", () => { fldItems.forEach(x => { x.on = true; }); fldRender(); });
   $("#fldAllRep").addEventListener("click", () => { fldGroups.forEach(G => { G.items.forEach(x => { x.on = false; }); G.rep.on = true; }); fldRender(); });
   $("#fldAllOff").addEventListener("click", () => { fldItems.forEach(x => { x.on = false; }); fldRender(); });
@@ -642,6 +646,8 @@ async function setupFolder() {
 const SITE_GAP = 20e3; // 20초 안에 또 찾지 않는다
 const SITE_DAYS = 14, SITE_MAX = 5; // 폴더를 처음 연결해도 지난 현장이 줄줄이 뜨지 않게: 최근 14일 안 사진이 있는 현장만, 최대 5곳
 let siteAt = 0, siteWant = null, siteRun = false, siteBase = null; // siteBase: "이미 있던 현장" 폴더 이름 (IndexedDB "sites")
+let siteDone = new Set(), siteAll = false; // siteDone: 사장님이 가져오거나 [숨기기]한 현장 (IndexedDB "sitesDone", 다시 정할 때도 유지) · siteAll: [모든 현장 보기]
+const SITE_VER = 3; // "sites"를 이 판의 규칙으로 정했다는 표시 (IndexedDB "sitesVer")
 // 돌려주는 값: 띄운 새 현장 수 (찾지 못하고 그냥 돌아가면 undefined)
 async function siteCheck(force) {
   planPaint();
@@ -659,19 +665,21 @@ async function siteCheck(force) {
       if (!by.has(name)) by.set(name, []);
       by.get(name).push(x);
     });
-    // 1.7.0 이전부터 쓰던 노트북: 지금 있는 폴더를 "이미 있던 현장"으로 잡되, 글 계획에 없고 아직 안 넣은 사진이 있는 폴더는
-    // 새 현장으로 남겨 한 번은 보이게 한다 (회장님: 새 현장이 안 보인다). 안 올릴 곳은 [숨기기]
+    // 기준 정하기 (처음 연결·기록 없음·1.7.3 전 기록): 글 계획에 든 폴더, 사장님이 가져오거나 숨긴 폴더, 안 넣은 사진이 없는 폴더만
+    // "이미 있던 현장". 계획에 없고 안 넣은 사진이 있는 폴더는 날짜와 상관없이 새 현장으로 보인다 (회장님: 새 현장 폴더 안 보여). 안 올릴 곳은 [숨기기]
     if (!siteBase) {
       let tops = []; try { tops = await fldTopDirs(); } catch (_) {}
-      siteBase = new Set(tops.filter(n => planned.has(n) || !by.has(n)));
-      await idbSet("sites", [...siteBase]);
+      siteBase = new Set(tops.filter(n => planned.has(n) || siteDone.has(n) || !by.has(n)));
+      await idbSet("sites", [...siteBase]); await idbSet("sitesVer", SITE_VER);
     }
     const cut = Date.now() - SITE_DAYS * 864e5, last = S => Math.max(...S.items.map(x => x.f.lastModified));
     // 새로 만든 현장 폴더(이미 있던 현장이 아님)는 파일 날짜와 상관없이, 이미 있던 폴더는 최근 14일 안 사진만
     const isNew = S => !!S.name && !siteBase.has(S.name) && !planned.has(S.name);
-    const sites = [...by.entries()].map(([name, items]) => ({ name, items: S_new(name, items) })).filter(S => S.items.length && (isNew(S) || last(S) >= cut))
-      .sort((a, b) => (isNew(b) - isNew(a)) || (last(b) - last(a))).slice(0, SITE_MAX);
-    sitePaint(sites);
+    const all = [...by.entries()].map(([name, items]) => ({ name, items: S_new(name, items) })).filter(S => S.items.length).sort((a, b) => last(b) - last(a));
+    const fresh = all.filter(S => isNew(S) || last(S) >= cut).sort((a, b) => (isNew(b) - isNew(a)) || (last(b) - last(a)));
+    // [모든 현장 보기]: 날짜·기록과 상관없이 아직 넣지 않은 사진이 있는 현장 모두 (최근 사진 순)
+    const sites = siteAll ? all : fresh.slice(0, SITE_MAX);
+    sitePaint(sites, { more: siteAll ? 0 : fresh.length - sites.length, total: all.length });
     return sites.length;
   } finally { siteRun = false; }
 }
@@ -681,11 +689,12 @@ async function siteRecheck() {
   if (!(await fldAllowed())) { fldInfo("폴더를 볼 수 있게 허용해 주세요."); return; }
   fldInfo("새 현장 찾는 중…");
   const n = await siteCheck(true);
-  fldInfo(n == null ? "지금은 다른 일을 하는 중이에요. 잠시 뒤 다시 눌러 주세요." : (n ? "새 현장 " + n + "곳이 맨 위에 있어요." : "새 현장이 없어요. 전부터 있던 현장의 새 사진은 [폴더에서 새 사진 가져오기]로 가져와요.") + (fldOver ? " " + FLD_OVER_MSG : ""));
+  fldInfo(n == null ? "지금은 다른 일을 하는 중이에요. 잠시 뒤 다시 눌러 주세요." : (n ? (siteAll ? "현장 " : "새 현장 ") + n + "곳이 맨 위에 있어요." : siteAll ? "아직 넣지 않은 사진이 있는 현장이 없어요." : "새 현장이 없어요. 맨 위 [모든 현장 보기]로 다른 현장도 볼 수 있어요.") + (fldOver ? " " + FLD_OVER_MSG : ""));
 }
 function dayText(t) { const d = new Date(t); return (d.getMonth() + 1) + "/" + d.getDate(); }
-function sitePaint(sites) {
-  const box = $("#siteBox"), list = $("#siteList"); list.textContent = "";
+function sitePaint(sites, ex) {
+  const box = $("#siteBox"), list = $("#siteList"); list.textContent = ""; ex = ex || {};
+  $("#siteMore").hidden = true; $("#siteAllBtn").hidden = sites === null;
   if (sites === null) {
     $("#siteHead").textContent = "사진 폴더를 볼 수 있게 허용해 주세요";
     const b = document.createElement("button"); b.type = "button"; b.className = "mid"; b.textContent = "폴더 보기 허용";
@@ -695,9 +704,16 @@ function sitePaint(sites) {
     $("#siteRe").hidden = true;
     box.hidden = false; return;
   }
-  if (!sites.length) { box.hidden = true; return; }
   $("#siteRe").hidden = false;
-  $("#siteHead").textContent = "새 현장 사진이 있어요";
+  $("#siteAllBtn").textContent = siteAll ? "새 현장만 보기" : "모든 현장 보기" + (ex.total ? " (" + ex.total + "곳)" : "");
+  if (ex.more > 0) { $("#siteMore").textContent = ex.more + "곳 더 있어요 — [모든 현장 보기]"; $("#siteMore").hidden = false; }
+  if (!sites.length) {
+    // 새 현장이 없어도 상자는 남겨 [모든 현장 보기]로 늘 길이 있게
+    $("#siteHead").textContent = siteAll ? "아직 넣지 않은 사진이 있는 현장이 없어요" : "새 현장이 없어요";
+    $("#siteInfo").textContent = siteAll ? "현장 폴더에 사진을 넣으면 여기에 보여요." : "찾는 현장이 안 보이면 [모든 현장 보기]를 눌러 주세요. 아직 넣지 않은 사진이 있는 현장을 날짜와 상관없이 모두 보여 줘요.";
+    box.hidden = false; return;
+  }
+  $("#siteHead").textContent = siteAll ? "모든 현장 (아직 넣지 않은 사진이 있는 곳)" : "새 현장 사진이 있어요";
   sites.forEach(S => {
     const row = document.createElement("div"); row.className = "site";
     const m = document.createElement("div"); m.className = "sm";
@@ -713,7 +729,7 @@ function sitePaint(sites) {
     hide.addEventListener("click", () => siteHide(S));
     row.append(m, go, hide); list.appendChild(row);
   });
-  $("#siteInfo").textContent = "새로 만든 현장 폴더는 사진 날짜와 상관없이 보여요. 전부터 있던 현장은 최근 " + SITE_DAYS + "일 안에 사진이 들어왔을 때만 보여요. 현장마다 폴더를 따로 만들고 이름에 종류를 넣으면(예: 1215 반포 아파트 34평 주방, 카페 성수 18평) 집/상점·공간·평수를 채워요. 현장 폴더 안은 주방·전·후처럼 세 단계까지 나눠도 돼요."
+  $("#siteInfo").textContent = (siteAll ? "날짜와 상관없이 모두 보여요. 안 올릴 현장은 [숨기기]. " : "") + "새로 만든 현장 폴더는 사진 날짜와 상관없이 보여요. 전부터 있던 현장은 최근 " + SITE_DAYS + "일 안에 사진이 들어왔을 때만 보여요. 현장마다 폴더를 따로 만들고 이름에 종류를 넣으면(예: 1215 반포 아파트 34평 주방, 카페 성수 18평) 집/상점·공간·평수를 채워요. 현장 폴더 안은 주방·전·후처럼 세 단계까지 나눠도 돼요."
     + (fldOver ? " " + FLD_OVER_MSG : "");
   box.hidden = false;
 }
@@ -725,7 +741,9 @@ async function siteHide(S) {
 }
 // 가져왔거나 숨긴 현장 폴더는 "이미 있던 현장"에 적는다 ("넣은 사진" 기록이 밀려나도 날짜 무시로 다시 뜨지 않게, 1.7.2)
 async function siteKnown(name) {
-  if (!name || !siteBase || siteBase.has(name)) return;
+  if (!name) return;
+  if (!siteDone.has(name)) { siteDone.add(name); await idbSet("sitesDone", [...siteDone]); } // 기준을 다시 정할 때도 남는 사장님 결정
+  if (!siteBase || siteBase.has(name)) return;
   siteBase.add(name); await idbSet("sites", [...siteBase]);
 }
 async function siteOpen(S) {
