@@ -3,7 +3,7 @@
    글 규칙은 서버의 netlify/lib/prompt.mjs 한 곳에 있어요. 여기에는 화면과 마지막 안전 점검만 있어요. */
 (function () {
 "use strict";
-const APP_VERSION = "1.7.1 (2026-12-22, 세 단계 폴더·새 현장 폴더 찾기)";
+const APP_VERSION = "1.7.2 (2026-12-22, 새 현장 먼저 읽기)";
 // 마우스가 있는 컴퓨터인지 (컴퓨터에서만 [그림과 글 함께 복사]가 보여요. 휴대폰은 그대로)
 const IS_PC = (() => { try { return matchMedia("(pointer: fine) and (hover: hover)").matches; } catch (_) { return false; } })();
 const $ = s => document.querySelector(s);
@@ -289,9 +289,10 @@ async function fldAllowed() {
 }
 /* 폴더 읽기 기준 (1.7.1, 회장님: "폴더를 더 세분화했더니 새 현장 사진이 다 안 보여")
    사진 폴더 → 현장 폴더 → 안쪽 폴더 세 단계까지 (예: 현장/주방/전/사진.jpg). [새 사진 가져오기]·새 현장 찾기·글 계획 모두 같은 기준.
-   너무 큰 폴더에서 멈추지 않게 한 번에 사진 FLD_SCAN_FILES장·폴더 FLD_SCAN_DIRS개까지만 보고, 넘으면 fldOver로 알린다. */
-const FLD_DEPTH = 3, FLD_SCAN_FILES = 3000, FLD_SCAN_DIRS = 300;
-const FLD_OVER_MSG = "폴더가 커서 사진 " + FLD_SCAN_FILES + "장·폴더 " + FLD_SCAN_DIRS + "개까지만 봤어요. 다 올린 현장 폴더는 사진 폴더 밖으로 옮겨 주세요.";
+   너무 큰 폴더에서 멈추지 않게 한 번에 사진 FLD_SCAN_FILES장·폴더 FLD_SCAN_DIRS개까지만 보고, 넘으면 fldOver로 알린다.
+   (1.7.2) 한도에 걸려도 새 현장이 빠지지 않게, 현장 폴더 이름을 먼저 다 얻고 새로 생긴 폴더 → 계획에 없는 폴더 → 계획에 든 폴더 순으로 읽는다. */
+const FLD_DEPTH = 3, FLD_SCAN_FILES = 8000, FLD_SCAN_DIRS = 600;
+const FLD_OVER_MSG = "폴더가 커서 사진 " + FLD_SCAN_FILES + "장·폴더 " + FLD_SCAN_DIRS + "개까지만 봤어요(새 현장 폴더를 먼저 봐요). 다 올린 현장 폴더는 사진 폴더 밖으로 옮겨 주세요. 글 계획에 든 집 폴더는 옮기지 마세요.";
 let fldOver = false;
 async function fldWalk(dir, path, depth, maxDepth, lim, onFile) {
   for await (const h of dir.values()) {
@@ -307,7 +308,22 @@ async function fldWalk(dir, path, depth, maxDepth, lim, onFile) {
 }
 async function fldScan(all) {
   const out = [], seen = new Set(all ? [] : fldSeen), lim = { files: 0, dirs: 0, over: false };
-  await fldWalk(fldDir, "", 0, 1 + FLD_DEPTH, lim, (f, p) => { if (!seen.has(fldKey(p, f))) out.push({ f, path: p }); });
+  const add = (f, p) => { if (!seen.has(fldKey(p, f))) out.push({ f, path: p }); };
+  // ① 사진 폴더 바로 안: 사진은 바로 보고, 현장 폴더는 이름만 모은다 (싸다)
+  const dirs = [];
+  for await (const h of fldDir.values()) {
+    if (h.kind === "file" && FLD_EXT.test(h.name)) { if (++lim.files > FLD_SCAN_FILES) { lim.over = true; break; } try { add(await h.getFile(), h.name); } catch (_) {} }
+    else if (h.kind === "directory" && !h.name.startsWith(".")) dirs.push(h);
+  }
+  // ② 읽는 순서: 새로 생긴 현장(0) → 계획에 없는 현장(1) → 계획에 든 집(2). 같은 무리 안에서는 이름 큰 것(날짜 번호가 큰 새 현장) 먼저
+  const planned = planDirSet();
+  const rank = h => planned.has(h.name) ? 2 : (siteBase && !siteBase.has(h.name)) ? 0 : 1;
+  dirs.sort((a, b) => (rank(a) - rank(b)) || b.name.localeCompare(a.name, "ko"));
+  for (const h of dirs) {
+    if (lim.over) break;
+    if (++lim.dirs > FLD_SCAN_DIRS) { lim.over = true; break; }
+    await fldWalk(h, h.name + "/", 0, FLD_DEPTH, lim, add);
+  }
   fldOver = lim.over;
   out.sort((a, b) => a.f.lastModified - b.f.lastModified);
   return out;
@@ -586,6 +602,7 @@ async function fldPut() {
   // 실제로 넣은 사진만 목록에 적는다 (빼 둔 사진·넘쳐 빠진 사진은 다음에 다시 나온다). 최근 FLD_SEEN_MAX개까지.
   // 새 현장으로 가져온 경우는 그 현장의 사진을 모두 적는다 (골라내기로 뺀 사진이 '새 현장'으로 계속 뜨지 않게. [전체 다시 보기]로는 다시 보여요)
   if (site) site.items.forEach(x => { const k = fldKey(x.path, x.f); if (done.indexOf(k) < 0) done.push(k); });
+  if (site) await siteKnown(site.name);
   if (done.length) {
     const add = new Set(done);
     fldSeen = fldSeen.filter(k => !add.has(k)).concat(done).slice(-FLD_SEEN_MAX);
@@ -704,7 +721,12 @@ function sitePaint(sites) {
 async function siteHide(S) {
   S.items.forEach(x => { const k = fldKey(x.path, x.f); if (fldSeen.indexOf(k) < 0) fldSeen.push(k); });
   if (fldSeen.length > FLD_SEEN_MAX) fldSeen = fldSeen.slice(-FLD_SEEN_MAX);
-  await idbSet("seen", fldSeen); siteCheck(true);
+  await idbSet("seen", fldSeen); await siteKnown(S.name); siteCheck(true);
+}
+// 가져왔거나 숨긴 현장 폴더는 "이미 있던 현장"에 적는다 ("넣은 사진" 기록이 밀려나도 날짜 무시로 다시 뜨지 않게, 1.7.2)
+async function siteKnown(name) {
+  if (!name || !siteBase || siteBase.has(name)) return;
+  siteBase.add(name); await idbSet("sites", [...siteBase]);
 }
 async function siteOpen(S) {
   if (shrinking > 0 || busy || fldBusy) return;
