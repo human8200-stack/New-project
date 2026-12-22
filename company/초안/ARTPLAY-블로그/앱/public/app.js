@@ -3,11 +3,12 @@
    글 규칙은 서버의 netlify/lib/prompt.mjs 한 곳에 있어요. 여기에는 화면과 마지막 안전 점검만 있어요. */
 (function () {
 "use strict";
-const APP_VERSION = "1.5.0 (2026-11-11, 사장님 AI 열쇠를 설정에 넣어 쓰기)";
+const APP_VERSION = "1.6.0 (2026-12-22, 설치 링크·새 현장 자동 찾기·네이버에 올리기)";
 // 마우스가 있는 컴퓨터인지 (컴퓨터에서만 [그림과 글 함께 복사]가 보여요. 휴대폰은 그대로)
 const IS_PC = (() => { try { return matchMedia("(pointer: fine) and (hover: hover)").matches; } catch (_) { return false; } })();
 const $ = s => document.querySelector(s);
-const K = { code: "artplay-code", mode: "artplay-mode", hist: "artplay-history-v1", set: "artplay-settings-v1", paste: "artplay-paste", key: "artplay-ai-key" };
+const K = { code: "artplay-code", mode: "artplay-mode", hist: "artplay-history-v1", set: "artplay-settings-v1", paste: "artplay-paste", key: "artplay-ai-key",
+  lastType: "artplay-last-type", setupHide: "artplay-setup-hide", installed: "artplay-installed" };
 // 붙여 넣는 방식 기본값: "marks" = (나) 📷 사진 자리 표시 넣기, "bundle" = (가) 사진 한 묶음 + 글
 // 회장님 최종 답("사진 쉽게")이 오면 여기 한 줄만 바꾼다.
 const DEFAULT_PASTE = "marks";
@@ -125,6 +126,7 @@ function onChoice() {
   if (sel.space.size) { $("#gSpace").classList.remove("warn"); $("#spaceWarn").hidden = true; }
   if (sel.size.size) { $("#gSize").classList.remove("warn"); $("#sizeWarn").hidden = true; }
   if (sel.consent.size) { $("#gConsent").classList.remove("warn"); $("#consentWarn").hidden = true; }
+  if (sel.perk.size) { $("#gPerk").classList.remove("warn"); $("#perkWarn").hidden = true; }
   $("#beforeWarn").hidden = !(one("kind") === "compare" && photos.before.length === 0);
 }
 
@@ -265,6 +267,7 @@ function fldPaint() {
   $("#fldPick").hidden = !fldDir; $("#fldAll").hidden = !fldDir;
   $("#fldAiNote").hidden = !(mode === "live" && code && aiKey());
   const off = shrinking > 0 || busy || fldBusy; $("#fldGet").disabled = off; $("#fldPick").disabled = off; $("#fldAll").disabled = off;
+  if (!$("#setupBox").hidden || (!fldDir && IS_PC && mode === "live")) paintSetup();
   if (!$("#fldInfo").textContent) fldInfo(fldDir ? "연결된 폴더: " + fldDir.name + (fldSeen.length ? " · 아직 넣지 않은 사진만 보여요." : "")
     : "현장 사진을 모아 두는 폴더를 한 번 정해 두면, 다음부터 새 사진만 골라 가져와요.");
 }
@@ -533,16 +536,23 @@ async function fldOpen(all) {
     let list;
     try { list = await fldScan(all); } catch (_) { fldInfo("폴더를 읽지 못했어요. [폴더 바꾸기]로 다시 골라 주세요."); return; }
     if (!list.length) { fldInfo(all ? "폴더에 사진이 없어요." : "새 사진이 없어요. (아직 넣지 않은 사진만 보여요 — 넣었던 사진까지 보려면 [전체 다시 보기])"); return; }
-    const more = list.length > FLD_MAX; if (more) list = list.slice(-FLD_MAX);
-    fldHow = (await fldCurate(list)) ? "ai" : "time";
-    fldInfo(more ? "사진이 많아서 가장 최근 " + FLD_MAX + "장만 보여요." : "");
-    $("#fldTitle").textContent = all ? "폴더의 모든 사진" : "폴더의 새 사진";
-    fldRender(); openSheet("#fldSheet");
+    siteWant = null;
+    await fldShow(list, all ? "폴더의 모든 사진" : "폴더의 새 사진");
   } finally { fldBusy = false; fldPaint(); }
+}
+// 고를 사진 목록을 살펴보고(묶기·AI) 고르기 창을 연다 (fldBusy는 부르는 쪽이 켠다)
+async function fldShow(list, title) {
+  const more = list.length > FLD_MAX; if (more) list = list.slice(-FLD_MAX);
+  fldHow = (await fldCurate(list)) ? "ai" : "time";
+  fldInfo(more ? "사진이 많아서 가장 최근 " + FLD_MAX + "장만 보여요." : "");
+  $("#fldTitle").textContent = title;
+  fldRender(); openSheet("#fldSheet");
 }
 async function fldPut() {
   const on = fldItems.filter(x => x.on); if (!on.length) return;
+  const site = siteWant; siteWant = null;
   closeSheets();
+  if (site) resetInputs(); // 새 현장: 지난 현장의 사진·고르기를 비우고 시작
   const done = [];
   for (const S of SIDES) {
     const items = on.filter(x => x.side === S.key); if (!items.length) continue;
@@ -552,12 +562,16 @@ async function fldPut() {
     items.forEach(x => { if (added.indexOf(x.f) >= 0) done.push(fldKey(x.path, x.f)); });
   }
   // 실제로 넣은 사진만 목록에 적는다 (빼 둔 사진·넘쳐 빠진 사진은 다음에 다시 나온다). 최근 FLD_SEEN_MAX개까지.
+  // 새 현장으로 가져온 경우는 그 현장의 사진을 모두 적는다 (골라내기로 뺀 사진이 '새 현장'으로 계속 뜨지 않게. [전체 다시 보기]로는 다시 보여요)
+  if (site) site.items.forEach(x => { const k = fldKey(x.path, x.f); if (done.indexOf(k) < 0) done.push(k); });
   if (done.length) {
     const add = new Set(done);
     fldSeen = fldSeen.filter(k => !add.has(k)).concat(done).slice(-FLD_SEEN_MAX);
     await idbSet("seen", fldSeen);
   }
   fldItems = []; fldGroups = []; fldSum = ""; fldInfo(""); fldPaint();
+  if (site) autoFill(site.name, on);
+  siteCheck(true);
 }
 async function setupFolder() {
   if (!FLD_OK) return;
@@ -571,11 +585,125 @@ async function setupFolder() {
   $("#fldAllOn").addEventListener("click", () => { fldItems.forEach(x => { x.on = true; }); fldRender(); });
   $("#fldAllRep").addEventListener("click", () => { fldGroups.forEach(G => { G.items.forEach(x => { x.on = false; }); G.rep.on = true; }); fldRender(); });
   $("#fldAllOff").addEventListener("click", () => { fldItems.forEach(x => { x.on = false; }); fldRender(); });
+  // 앱을 열 때 · 다른 창에 갔다 돌아올 때 새 현장을 저절로 찾는다
+  window.addEventListener("focus", () => siteCheck(false));
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") siteCheck(false); });
+  siteCheck(true);
+}
+
+/* ---------- 새 현장 자동 찾기 (1.6.0, 회장님 지시: 사장님 노트북에서 자동으로) ----------
+   연결한 사진 폴더 안에 현장마다 폴더를 만들어 두면(예: "1215 반포 34평"), 앱을 열거나 창으로 돌아올 때
+   아직 넣지 않은 사진을 현장 폴더별로 묶어 위에 알려 준다. [가져오기] → 고르기 창(골라내기·AI 나누기 그대로) →
+   넣으면 지난 사진·고르기를 비우고, 폴더 이름과 사진 날짜로 집/상점·공간·평수·기간을 채운다.
+   게시 동의와 협찬·할인은 채우지 않는다 (법·고객 약속이라 사장님이 꼭 직접 고른다).
+   폴더를 볼 허락이 없으면 [폴더 보기 허용] 버튼만 보여 준다 (허락은 누를 때만 물을 수 있음). */
+const SITE_GAP = 20e3; // 20초 안에 또 찾지 않는다
+const SITE_DAYS = 14, SITE_MAX = 5; // 폴더를 처음 연결해도 지난 현장이 줄줄이 뜨지 않게: 최근 14일 안 사진이 있는 현장만, 최대 5곳
+let siteAt = 0, siteWant = null, siteRun = false;
+async function siteCheck(force) {
+  if (!FLD_OK || !fldDir || siteRun || busy || shrinking > 0 || fldBusy || $("#app").hidden) return;
+  if (!force && Date.now() - siteAt < SITE_GAP) return;
+  siteAt = Date.now(); siteRun = true;
+  try {
+    let ok = false; try { ok = (await fldDir.queryPermission({ mode: "read" })) === "granted"; } catch (_) {}
+    if (!ok) { sitePaint(null); return; }
+    let list; try { list = await fldScan(false); } catch (_) { return; }
+    const by = new Map();
+    list.forEach(x => {
+      const name = x.path.indexOf("/") > 0 ? x.path.split("/")[0] : "";
+      if (!by.has(name)) by.set(name, []);
+      by.get(name).push(x);
+    });
+    const cut = Date.now() - SITE_DAYS * 864e5, last = S => Math.max(...S.items.map(x => x.f.lastModified));
+    sitePaint([...by.entries()].map(([name, items]) => ({ name, items })).filter(S => last(S) >= cut)
+      .sort((a, b) => last(b) - last(a)).slice(0, SITE_MAX));
+  } finally { siteRun = false; }
+}
+function dayText(t) { const d = new Date(t); return (d.getMonth() + 1) + "/" + d.getDate(); }
+function sitePaint(sites) {
+  const box = $("#siteBox"), list = $("#siteList"); list.textContent = "";
+  if (sites === null) {
+    $("#siteHead").textContent = "사진 폴더를 볼 수 있게 허용해 주세요";
+    const b = document.createElement("button"); b.type = "button"; b.className = "mid"; b.textContent = "폴더 보기 허용";
+    b.addEventListener("click", async () => { if (await fldAllowed()) siteCheck(true); });
+    list.appendChild(b);
+    $("#siteInfo").textContent = "크롬이 \"폴더를 볼까요?\"라고 물으면 [이 사이트에서 항상 허용]을 누르면 다음부터 안 물어요.";
+    box.hidden = false; return;
+  }
+  if (!sites.length) { box.hidden = true; return; }
+  $("#siteHead").textContent = "새 현장 사진이 있어요";
+  sites.forEach(S => {
+    const row = document.createElement("div"); row.className = "site";
+    const m = document.createElement("div"); m.className = "sm";
+    const b = document.createElement("b"); b.textContent = S.name || "폴더 바로 안의 사진";
+    const s = document.createElement("span"); s.className = "small";
+    const a = S.items[0].f.lastModified, z = S.items[S.items.length - 1].f.lastModified;
+    s.textContent = "새 사진 " + S.items.length + "장 · " + (dayText(a) === dayText(z) ? dayText(a) : dayText(a) + "~" + dayText(z));
+    m.append(b, s);
+    const go = document.createElement("button"); go.type = "button"; go.className = "mid"; go.textContent = "가져와서 글 준비";
+    go.addEventListener("click", () => siteOpen(S));
+    const hide = document.createElement("button"); hide.type = "button"; hide.className = "ghost"; hide.textContent = "숨기기";
+    hide.setAttribute("aria-label", (S.name || "폴더 바로 안의 사진") + " 숨기기");
+    hide.addEventListener("click", () => siteHide(S));
+    row.append(m, go, hide); list.appendChild(row);
+  });
+  $("#siteInfo").textContent = "최근 " + SITE_DAYS + "일 안에 사진이 들어온 현장만 보여요. 현장마다 폴더를 따로 만들고 이름에 종류를 넣으면(예: 1215 반포 아파트 34평 주방, 카페 성수 18평) 집/상점·공간·평수를 채워요. 사진은 현장 폴더 바로 안에 두세요.";
+  box.hidden = false;
+}
+// 이미 블로그에 올렸거나 안 올릴 현장: 그 사진을 "넣은 사진"으로 적어 다시 뜨지 않게 ([전체 다시 보기]로는 보여요)
+async function siteHide(S) {
+  S.items.forEach(x => { const k = fldKey(x.path, x.f); if (fldSeen.indexOf(k) < 0) fldSeen.push(k); });
+  if (fldSeen.length > FLD_SEEN_MAX) fldSeen = fldSeen.slice(-FLD_SEEN_MAX);
+  await idbSet("seen", fldSeen); siteCheck(true);
+}
+async function siteOpen(S) {
+  if (shrinking > 0 || busy || fldBusy) return;
+  fldBusy = true; fldPaint();
+  try {
+    if (!(await fldAllowed())) { fldInfo("폴더를 볼 수 있게 허용해 주세요."); return; }
+    siteWant = S;
+    await fldShow(S.items, S.name ? "새 현장: " + S.name : "폴더의 새 사진");
+  } finally { fldBusy = false; fldPaint(); }
+}
+// 폴더 이름 낱말 → 고르기 값 (앞에 있는 것이 먼저)
+const NAME_SHOP = [[/카페|커피/, "카페"], [/음식점|식당|레스토랑|주점|술집|베이커리|빵집|횟집|고깃집/, "음식점"], [/매장|옷가게|소품|편집샵|쇼룸|상가|꽃집/, "매장(옷·소품)"],
+  [/사무실|오피스(?!텔)/, "사무실"], [/병원|의원|치과|한의원|클리닉/, "병원·의원"], [/미용실|헤어|네일|뷰티|살롱/, "미용실·네일"], [/학원|교습소|공부방/, "학원"]];
+const NAME_HOME = [[/현관/, "현관"], [/거실/, "거실"], [/주방|부엌|키친/, "주방"], [/침실|안방|아이방|작은방/, "침실"], [/욕실|화장실/, "욕실"], [/전체|올수리|리모델링/, "전체"]];
+const NAME_HOMEWORD = /아파트|빌라|주택|오피스텔|전원|타운하우스/;
+function sizeBucket(T, n) {
+  if (T === "shop") return n <= 10 ? "10평 이하" : n < 20 ? "10~20평" : n < 40 ? "20~40평" : "40평 이상";
+  return n <= 10 ? "10평 이하" : n < 20 ? "10평대" : n < 30 ? "20평대" : n < 40 ? "30평대" : "40평 이상";
+}
+function autoFill(name, items) {
+  const shopHit = NAME_SHOP.filter(([re]) => re.test(name)).map(x => x[1]);
+  const homeHit = NAME_HOME.filter(([re]) => re.test(name)).map(x => x[1]);
+  const last = ls.get(K.lastType, "");
+  const T = shopHit.length ? "shop" : (homeHit.length || NAME_HOMEWORD.test(name)) ? "home" : (last === "shop" || last === "home" ? last : "");
+  const done = [];
+  if (T) {
+    sel.type = new Set([T]); setType(); done.push(T === "shop" ? "상점" : "집");
+    const sp = T === "shop" ? shopHit : (homeHit.length ? homeHit : ["전체"]);
+    sp.forEach(v => sel.space.add(v)); if (sp.length) done.push(sp.join("·"));
+    const m = name.match(/(\d{1,3})\s*평/);
+    if (m) { const b = sizeBucket(T, Number(m[1])); sel.size = new Set([b]); done.push(b); }
+  }
+  // 공사 기간: 사진 날짜의 처음~끝 (하루 안이면 날짜를 믿기 어려워 비워 둔다)
+  const ts = items.map(x => x.f.lastModified).sort((a, b) => a - b);
+  const days = ts.length ? (ts[ts.length - 1] - ts[0]) / 864e5 : 0;
+  if (days >= 1) { const p = days < 7 ? "1주 안" : days <= 21 ? "2~3주" : days <= 42 ? "4~6주" : "그 이상"; sel.period = new Set([p]); done.push("기간 " + p); }
+  sel.perk.clear(); // 협찬·할인은 사장님이 꼭 고르게
+  paintChips(); onChoice();
+  const n = $("#autoNote");
+  n.textContent = (done.length ? "폴더 이름과 사진 날짜로 채웠어요: " + done.join(", ") + " — 틀리면 눌러 바꿔 주세요. " : "")
+    + "게시 동의와 협찬·할인은 직접 골라 주세요.";
+  n.hidden = false;
+  $("#gConsent").scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
 /* ---------- 화면 바꾸기 ---------- */
 function show(which) {
   $("#gate").hidden = which !== "gate"; $("#app").hidden = which !== "app"; $("#topBtns").hidden = which !== "app";
+  if (which === "app") setTimeout(() => siteCheck(true), 0);
   if (which === "gate") {
     const ios = /iP(hone|od|ad)/.test(navigator.userAgent) && !window.navigator.standalone;
     $("#a2hs").hidden = !ios;
@@ -597,7 +725,54 @@ function paintMode() {
     b.addEventListener("click", openSet); bar.appendChild(b);
   }
   $("#modeSwitch").textContent = mode === "demo" ? "체험 끝내고 코드 넣기" : "체험 모드로 보기";
+  paintSetup();
 }
+
+/* ---------- 처음 설정 도우미 (1.6.0, 노트북) ----------
+   설치 링크로 들어온 사장님 노트북에서 할 일 4가지를 차례로 보여 주고, 끝난 것은 줄을 긋는다.
+   다 끝나거나 [설정 안내 접기]를 누르면 숨긴다. */
+let installEvt = null;
+window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; paintSetup(); });
+window.addEventListener("appinstalled", () => { ls.set(K.installed, "1"); installEvt = null; paintSetup(); });
+function isInstalled() {
+  try { if (matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: window-controls-overlay)").matches) return true; } catch (_) {}
+  return ls.get(K.installed, "") === "1";
+}
+function paintSetup() {
+  const box = $("#setupBox");
+  if (!IS_PC || mode !== "live" || ls.get(K.setupHide, "") === "1") { box.hidden = true; return; }
+  const st = settings();
+  const steps = [
+    { done: isInstalled(), t: "바탕화면에 앱 설치", btn: installEvt ? "설치하기" : "", go: async () => { const e = installEvt; installEvt = null; try { await e.prompt(); } catch (_) {} paintSetup(); },
+      help: installEvt ? "" : "크롬 주소창 오른쪽의 설치 아이콘, 또는 ⋮ → 전송, 저장 및 공유 → 바로가기 만들기(창으로 열기 체크)" },
+    { done: !!aiKey(), t: "AI 열쇠 넣기 (사장님 계정, 글 한 편 약 160원)", btn: "넣기", go: () => { openSet(); $("#keyHow").open = true; $("#keyIn").focus(); } },
+    { done: !!(st.contact || st.area || st.warranty), t: "연락처와 ARTPLAY 안내 넣기", btn: "넣기", go: () => { openSet(); $("#contactIn").focus(); } }
+  ];
+  if (FLD_OK) steps.push({ done: !!fldDir, t: "현장 사진 폴더 연결 (안에 현장마다 폴더)", btn: "연결", go: async () => { if (await fldChoose()) siteCheck(true); } });
+  if (steps.every(s => s.done)) { box.hidden = true; return; }
+  const ol = $("#setupList"); ol.textContent = "";
+  steps.forEach(s => {
+    const li = document.createElement("li"); if (s.done) li.className = "done";
+    const t = document.createElement("span"); t.className = "st"; t.textContent = (s.done ? "✓ " : "") + s.t;
+    li.appendChild(t);
+    if (!s.done && s.btn) { const b = document.createElement("button"); b.type = "button"; b.className = "ghost"; b.textContent = s.btn; b.addEventListener("click", s.go); li.appendChild(b); }
+    if (!s.done && s.help) { const h = document.createElement("span"); h.className = "small"; h.textContent = s.help; li.appendChild(h); }
+    ol.appendChild(li);
+  });
+  box.hidden = false;
+}
+$("#setupHide").addEventListener("click", () => { ls.set(K.setupHide, "1"); paintSetup(); });
+
+/* ---------- 설치 링크: 주소 끝 #c=접속코드 ----------
+   링크를 누르면 코드가 저절로 들어가고, 주소창·방문 기록에서는 바로 지운다. (#뒤는 서버로 가지 않음) */
+function linkCode() {
+  const m = String(location.hash || "").match(/^#c=(.+)$/); if (!m) return "";
+  let c = ""; try { c = decodeURIComponent(m[1]); } catch (_) { c = ""; }
+  try { history.replaceState(null, "", location.pathname + location.search); } catch (_) {}
+  return c.trim();
+}
+window.addEventListener("hashchange", () => { const lc = linkCode(); if (lc) { closeSheets(); show("gate"); enterCode(lc); } });
+function installLink() { return location.origin + location.pathname + "#c=" + encodeURIComponent(code || ls.get(K.code, "")); }
 function gateErr(t) { const e = $("#gateErr"); e.textContent = t || ""; e.hidden = !t; }
 
 // 열쇠는 AI를 부르는 두 곳(/api/photos, /api/write)에만 보낸다
@@ -718,7 +893,7 @@ function renderResult(r) {
   $("#rSummary").value = r.summary || ""; $("#rTags").value = r.tags || "";
   $("#demoWarn").hidden = !r.demo; $("#demoWarn").textContent = DEMO_WARN;
   paintPaste();
-  $("#fbBox").hidden = true;
+  $("#fbBox").hidden = true; $("#nvStep").hidden = true;
   $("#result").hidden = false;
   requestAnimationFrame(() => { fit($("#rBody")); fit($("#rSummary")); fit($("#rTags")); });
 }
@@ -889,6 +1064,11 @@ function validate() {
     $("#gConsent").classList.add("warn"); $("#consentWarn").hidden = false;
     $("#gConsent").scrollIntoView({ behavior: "smooth", block: "center" }); return false;
   }
+  // 새 현장 자동 채우기 뒤에는 협찬·할인을 비워 두어, 사장님이 꼭 한 번 고르게 한다
+  if (!sel.perk.size) {
+    $("#gPerk").classList.add("warn"); $("#perkWarn").hidden = false;
+    $("#gPerk").scrollIntoView({ behavior: "smooth", block: "center" }); return false;
+  }
   if (one("consent") === "none") { fail({ error: "no_consent", message: "고객 게시 동의가 없어 글을 만들지 않았어요. 동의를 받은 뒤 다시 눌러 주세요." }); return false; }
   return true;
 }
@@ -897,6 +1077,7 @@ async function generate() {
   if (busy || shrinking > 0) return;
   $("#failBox").hidden = true;
   if (!validate()) return;
+  ls.set(K.lastType, one("type")); // 다음 새 현장 자동 채우기에 쓴다
   busy = true; refreshGen(); renderPhotos(); keepAwake(true);
   try {
     if (mode === "demo") await runDemo(); else await runLive();
@@ -1084,14 +1265,16 @@ $("#regenBtn").addEventListener("click", generate);
 $("#failDemo").addEventListener("click", enterDemo);
 $("#failCode").addEventListener("click", () => { ls.del(K.code); code = ""; show("gate"); });
 $("#failSet").addEventListener("click", () => { openSet(); const k = $("#keyIn"); if (k) k.focus(); });
-$("#newBtn").addEventListener("click", () => {
+function resetInputs() {
   SIDES.forEach(S => { photos[S.key].forEach(p => URL.revokeObjectURL(p.url)); photos[S.key] = []; });
   Object.keys(GROUPS).forEach(g => { sel[g] = new Set(DEFAULTS[g] ? [DEFAULTS[g]] : []); });
   ["#spaceEtc", "#region", "#memo", "#cost", "#quote", "#shopName", "#seats"].forEach(id => { $(id).value = ""; });
   setType();
   descCache = null; current = null; $("#result").hidden = true; $("#failBox").hidden = true; $("#more").open = false;
-  paintChips(); renderPhotos(); msg(""); window.scrollTo({ top: 0, behavior: "smooth" });
-});
+  $("#autoNote").hidden = true; $("#nvStep").hidden = true;
+  paintChips(); renderPhotos(); msg("");
+}
+$("#newBtn").addEventListener("click", () => { resetInputs(); window.scrollTo({ top: 0, behavior: "smooth" }); });
 
 /* ---------- 복사 ---------- */
 // 체험 글은 진짜 후기처럼 올라가지 않게, 모든 복사 맨 첫 줄에 경고를 넣는다
@@ -1214,10 +1397,10 @@ async function uploadAll(onStep) {
   if (err) throw err;
 }
 function imgHtml(k) { const im = imgOf(k); return '<p><img src="' + esc(im.url) + '" alt="' + esc(im.alt) + '" style="max-width:100%;height:auto"></p>'; }
-function buildHtml() {
+function buildHtml(noImg) {
   // 사진 바로 아래에 설명 문장이 붙도록, 사진 뒤에는 빈 줄을 넣지 않는다
   const out = []; let prev = null;
-  buildPieces().forEach(pc => {
+  buildPieces().filter(pc => !(noImg && pc.kind === "img")).forEach(pc => {
     if (prev && prev.kind !== "img") out.push("<p><br></p>");
     out.push(pc.kind === "img" ? imgHtml(pc.k) : linesToHtml(pc.lines));
     prev = pc;
@@ -1300,6 +1483,8 @@ function paintPc() {
   const n = buildPieces().filter(p => p.kind === "img").length;
   $("#pcCloud").hidden = !n || !upCode(); // 코드 없이 체험이면 사진을 올리지 않으므로 안내도 숨김
   paintPieces();
+  if (live && !waiting) startPreUp();
+  nvPaint();
   if (pcBusy) return; // 사진 올리는 중이거나 "한 번 더 누르세요" 상태는 그대로 둔다
   const b = $("#pcAll");
   b.disabled = !!waiting;
@@ -1338,8 +1523,10 @@ $("#pcAll").addEventListener("click", async () => {
     return;
   }
   pcBusy = "up"; b.disabled = true;
-  const up = uploadAll((d, t) => { b.textContent = "사진 올리는 중 " + d + "/" + t; });
+  // 미리 올리는 중이면 끝난 뒤 남은 것만 올린다 (같은 사진을 두 번 올리지 않게)
+  const up = (preUp ? preUp.catch(() => {}) : Promise.resolve()).then(() => uploadAll((d, t) => { b.textContent = "사진 올리는 중 " + d + "/" + t; }));
   up.catch(() => {}); // 오류는 아래에서 받는다
+  nvPaint(); up.then(() => setTimeout(nvPaint, 0), () => setTimeout(nvPaint, 0)); // 올리는 동안 [네이버에 올리기]는 잠깐 쉼
   // ① 크롬: 누른 순간 클립보드에 "곧 채울 내용"을 넘겨 두면, 올리기가 끝난 뒤 한 번에 복사된다
   let wrote = null;
   try {
@@ -1355,6 +1542,61 @@ $("#pcAll").addEventListener("click", async () => {
   // ② 한 번에 안 되는 브라우저: 올리기는 끝났으니 한 번 더 누르면 바로 복사
   pcBusy = "again"; b.disabled = false;
   b.textContent = "복사 준비 됐어요 — 한 번 더 누르세요";
+});
+
+/* ---------- 네이버에 올리기 (1.6.0, 노트북) ----------
+   글이 나오면 붙여 넣기용 사진을 미리 올려 둔다(하루 뒤 지움, [그림과 글 함께 복사]와 같은 /api/img).
+   [네이버에 올리기] 한 번 → 그림과 글을 복사하고 네이버 글쓰기 창을 새 탭으로 연다.
+   네이버는 다른 프로그램이 글을 올리는 공식 길(글쓰기 API)을 2020년에 닫아서, 붙여넣기와 [발행]은 사장님이 한다.
+   제목 칸은 따로라서 [제목 복사]를 한 번 더 누른다. */
+const NAVER_WRITE = "https://blog.naver.com/GoBlogWrite.naver";
+let preUp = null, preKey = "", preErr = null, preStep = "";
+function startPreUp() {
+  if (!IS_PC || !current || current.demo || mode !== "live" || !upCode() || preUp || pcBusy === "up") return; // 체험 글은 미리 올리지 않는다
+  const key = current.id + "|" + current.photoKey;
+  if (preKey === key || !needUpload().length) return;
+  preKey = key; preErr = null;
+  preUp = uploadAll((d, t) => { preStep = d + "/" + t; nvPaint(); });
+  preUp.then(() => { preUp = null; preStep = ""; nvPaint(); }, e => { preUp = null; preStep = ""; preErr = e; nvPaint(); });
+}
+function nvPaint() {
+  if (!IS_PC || !current) return;
+  const b = $("#nvGo"), n = buildPieces().filter(p => p.kind === "img").length;
+  const waiting = isLive() && pcJob && !pcJob.ready;
+  if (b.dataset.state === "done") return; // "✓ 복사하고 열었어요"는 잠시 그대로
+  const upping = pcBusy === "up";
+  b.disabled = !!(waiting || preUp || upping);
+  b.textContent = waiting || preUp || upping ? "사진 준비 중… " + preStep : "네이버에 올리기";
+  $("#nvNote").textContent = preErr ? "사진을 미리 올리지 못했어요. 누르면 다시 올려 봐요. 안 되면 아래 [한 칸씩 복사]를 써 주세요."
+    : n && !upCode() ? "체험에서는 사진을 함께 복사하지 않아요. 글만 복사하고 네이버 글쓰기를 열어요."
+    : "누르면 " + (n ? "사진 " + n + "장과 글이" : "글이") + " 복사되고 네이버 글쓰기 창이 열려요. (네이버에 로그인돼 있어야 해요)";
+}
+$("#nvGo").addEventListener("click", async () => {
+  const b = $("#nvGo");
+  if (!current || b.disabled || pcBusy === "up" || preUp) return;
+  const text = warnText(plainText());
+  const upOk = !!upCode();
+  const n = upOk ? buildPieces().filter(p => p.kind === "img").length : 0; // 코드 없는 체험은 사진을 올리지 않으니 글만
+  b.disabled = true;
+  if (n && needUpload().length) {   // 미리 올리기가 실패했던 경우에만 여기서 다시 올린다
+    try { await uploadAll((d, t) => { b.textContent = "사진 올리는 중 " + d + "/" + t; }); preErr = null; }
+    catch (e) { preErr = e; b.disabled = false; nvPaint(); upFail(e); return; }
+  }
+  const how = await copyHtml(warnHtml(buildHtml(!n)), text);
+  if (!how) { b.disabled = false; nvPaint(); showFb(text); return; }
+  const w = window.open(NAVER_WRITE, "_blank"); // "noopener"를 주면 크롬은 늘 null을 돌려줘서, 열린 뒤 끊는다
+  if (w) try { w.opener = null; } catch (_) {}
+  b.dataset.state = "done"; b.disabled = false;
+  const opened = w === null ? " · 창이 막혔어요 — 아래 링크로 열어 주세요" : " · 네이버 글쓰기 열었어요";
+  b.textContent = (how === "html" && n ? "✓ 사진 " + n + "장과 글 복사" : how === "html" ? "✓ 글 복사" : "✓ 글만 복사됐어요 (사진은 한 칸씩 복사로)") + opened;
+  $("#nvStep").hidden = false;
+  setTimeout(() => { delete b.dataset.state; nvPaint(); }, 4000);
+});
+$("#nvTitle").addEventListener("click", async () => {
+  if (!current) return;
+  const t = current.titles[current.sel] || "", b = $("#nvTitle");
+  if (await copyText(warnText(t))) { b.textContent = "✓ 제목 복사됨 — 제목 칸에 Ctrl+V"; setTimeout(() => { b.textContent = "제목 복사"; }, 2500); }
+  else showFb(warnText(t));
 });
 
 /* ---------- 지난 글 (이 휴대폰에만, 10개) ---------- */
@@ -1392,6 +1634,7 @@ function openSet() {
   $("#contactIn").value = s.contact || ""; $("#sArea").value = s.area || ""; $("#sDirect").value = s.direct || "";
   $("#sWarranty").value = s.warranty || ""; $("#sLicense").value = s.license || ""; $("#sPrep").value = s.prep || "";
   $("#sTags").value = s.tags || ""; $("#setInfo").textContent = "";
+  $("#linkBox").hidden = !(code || ls.get(K.code, "")); $("#linkCopy").textContent = "설치 링크 복사";
   paintKey(); $("#keyIn").value = ""; $("#keyIn").type = "password"; $("#keyShow").textContent = "보기"; $("#keyShow").setAttribute("aria-pressed", "false"); $("#keyInfo").textContent = "";
   openSheet("#setSheet");
 }
@@ -1441,6 +1684,11 @@ $("#modeSwitch").addEventListener("click", () => {
   if (mode === "demo") { ls.set(K.mode, "live"); const c = ls.get(K.code, ""); if (c) { $("#codeIn").value = ""; enterCode(c); } else show("gate"); }
   else enterDemo();
 });
+$("#linkCopy").addEventListener("click", async () => {
+  const t = installLink(), b = $("#linkCopy");
+  if (await copyText(t)) b.textContent = "✓ 복사됐어요 — 카톡 등에 붙여 넣어 보내세요";
+  else showFb(t);
+});
 $("#codeReset").addEventListener("click", () => { closeSheets(); ls.del(K.code); code = ""; $("#codeIn").value = ""; gateErr(""); show("gate"); });
 $("#verInfo").textContent = "앱 버전 " + APP_VERSION;
 
@@ -1448,6 +1696,8 @@ $("#verInfo").textContent = "앱 버전 " + APP_VERSION;
 document.querySelectorAll(".chips").forEach(buildChips); setType();
 paintChips(); renderPhotos(); refreshGen(); setupDrop(); setupFolder();
 (function start() {
+  const lc = linkCode();
+  if (lc) { $("#codeIn").value = ""; show("gate"); enterCode(lc); return; } // 설치 링크로 들어옴
   const m = ls.get(K.mode, ""), c = ls.get(K.code, "");
   if (m === "demo") { enterDemo(); return; }
   if (c) { code = c; mode = "live"; show("app"); paintMode(); api("/api/check").then(async res => {

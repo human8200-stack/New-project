@@ -56,6 +56,18 @@
 <main class="wrap" id="app" hidden>
   <div class="modebar" id="modeBar" aria-live="polite"></div>
 
+  <section class="box setup" id="setupBox" hidden>
+    <h2 class="hand">처음 설정 <span class="opt">(이 노트북에서 한 번만)</span></h2>
+    <ol class="setupList" id="setupList"></ol>
+    <button class="ghost" id="setupHide" type="button">설정 안내 접기</button>
+  </section>
+
+  <section class="box newsite" id="siteBox" hidden aria-live="polite">
+    <h2 class="hand" id="siteHead">새 현장 사진이 있어요</h2>
+    <div class="siteList" id="siteList"></div>
+    <p class="small" id="siteInfo"></p>
+  </section>
+
   <section class="box" id="secPhoto">
     <h2 class="hand">① 사진 넣기</h2>
     <p class="note">⚠ 고객 집 주소·얼굴·차량 번호가 보이는 사진은 빼 주세요.</p>
@@ -90,6 +102,10 @@
       <p class="warnmsg" id="consentWarn" hidden>고객이 게시에 어디까지 동의했는지 골라 주세요.</p>
       <input type="text" id="region" maxlength="30" placeholder="지역 (예: 수원 영통) — 동·호수, 단지명은 빼고" hidden aria-label="지역">
       <p class="small" id="consentHelp"></p></div>
+    <div class="group" id="gPerk"><p class="lbl">협찬·할인</p><div class="chips" data-g="perk"></div>
+      <p class="warnmsg" id="perkWarn" hidden>협찬·할인이 있었는지 골라 주세요.</p>
+      <p class="small">있으면 법에 따라 제목 맨 앞과 본문 첫 줄에 표시돼요.</p></div>
+    <p class="note" id="autoNote" role="status" hidden></p>
   </section>
 
   <section class="box">
@@ -101,10 +117,8 @@
   </section>
 
   <details class="more" id="more">
-    <summary><span class="hand">④ 더 자세히</span><span class="small">(선택 · 협찬·할인은 꼭 여기서)</span></summary>
+    <summary><span class="hand">④ 더 자세히</span><span class="small">(선택)</span></summary>
     <div class="in">
-      <div class="group"><p class="lbl">협찬·할인</p><div class="chips" data-g="perk"></div>
-        <p class="small">있으면 법에 따라 제목 맨 앞과 본문 첫 줄에 표시돼요.</p></div>
       <div class="group"><p class="lbl">글 종류</p><div class="chips" data-g="kind"></div></div>
       <div class="group"><p class="lbl">공사 <span class="small">(여러 개 가능)</span></p><div class="chips" data-g="work"></div></div>
       <div class="group"><p class="lbl" id="liveLbl">살면서 공사했나요?</p><div class="chips" data-g="live"></div></div>
@@ -154,7 +168,19 @@
     <div class="field"><p class="lbl">올리기 전에 확인할 점</p><ul class="checks" id="rChecks"></ul></div>
     <p class="alert" id="demoWarn" role="note" hidden></p>
     <div class="field" id="pcBox" hidden>
-      <button class="big" id="pcAll" type="button">그림과 글 함께 복사</button>
+      <button class="big" id="nvGo" type="button">네이버에 올리기</button>
+      <p class="small" id="nvNote"></p>
+      <div class="nvStep" id="nvStep" hidden>
+        <p class="lbl">네이버 글쓰기 창에서</p>
+        <ol class="howto">
+          <li>본문 칸을 누르고 <b>Ctrl+V</b> — 사진과 글이 들어가요</li>
+          <li>아래 [제목 복사] → 제목 칸을 누르고 <b>Ctrl+V</b></li>
+          <li>사진 순서와 위 "올리기 전에 확인할 점"을 보고 <b>[발행]</b></li>
+        </ol>
+        <button class="big" id="nvTitle" type="button">제목 복사</button>
+        <p class="small">글쓰기 창이 안 열렸으면: <a id="nvLink" href="https://blog.naver.com/GoBlogWrite.naver" target="_blank" rel="noopener">네이버 글쓰기 열기</a> (네이버에 로그인돼 있어야 해요)</p>
+      </div>
+      <button class="mid" id="pcAll" type="button">그림과 글 함께 복사</button>
       <p class="small" id="pcNote"></p>
       <p class="small" id="pcCloud" hidden>사진은 붙여 넣기용으로 하루 동안만 인터넷에 올려 두고 지워요. 주소를 아는 사람만 볼 수 있어요.</p>
       <p class="small">제목은 [제목만]으로 따로 복사해 제목 칸에 넣고, 본문 칸을 누른 뒤 붙여넣기(Ctrl+V) 하세요.</p>
@@ -225,6 +251,11 @@
       </details>
     </div>
     <button class="mid" id="modeSwitch" type="button">체험 모드 끝내기</button>
+    <div class="field" id="linkBox" hidden>
+      <p class="lbl">설치 링크 <span class="small">(다른 노트북에 보내면 누르기만 해도 접속 코드가 들어가요)</span></p>
+      <button class="mid" id="linkCopy" type="button">설치 링크 복사</button>
+      <p class="small">링크에 접속 코드가 들어 있어요. 쓸 사람에게만 보내 주세요.</p>
+    </div>
     <button class="mid" id="codeReset" type="button">접속 코드 바꾸기</button>
     <p class="small" id="verInfo"></p>
   </div>

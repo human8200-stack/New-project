@@ -171,3 +171,17 @@ textarea.paper{min-height:120px}
 .fwarn{display:block;font-weight:700;margin-top:2px}
 .fwarn::before{content:"⚠ "}
 .fwhy{display:block;margin-top:2px}
+
+/* 1.6.0 처음 설정 · 새 현장 · 네이버에 올리기 */
+.setupList{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:10px}
+.setupList li{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.setupList li .st{flex:1 1 200px;min-width:0}
+.setupList li.done .st{color:var(--muted);text-decoration:line-through}
+.setupList li .ghost{flex:0 0 auto}
+.siteList{display:flex;flex-direction:column;gap:8px}
+.site{display:flex;flex-wrap:wrap;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--bg)}
+.site .sm{flex:1 1 200px;min-width:0}
+.site .sm b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.site .mid{flex:0 0 auto;width:auto;padding:0 16px}
+.nvStep{display:flex;flex-direction:column;gap:8px;border:1.5px dashed var(--muted);border-radius:10px;padding:10px 12px}
+.nvStep .howto{margin:0}
