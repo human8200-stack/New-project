@@ -62,6 +62,14 @@
     <button class="ghost" id="setupHide" type="button">설정 안내 접기</button>
   </section>
 
+  <section class="box plan" id="planBox" hidden aria-live="polite">
+    <h2 class="hand" id="planHead">오늘 올릴 글</h2>
+    <p class="small" id="planSub"></p>
+    <button class="big" id="planGo" type="button">오늘 글 쓰기</button>
+    <button class="ghost" id="planView" type="button">글 계획 보기</button>
+    <p class="small" id="planInfo" role="status"></p>
+  </section>
+
   <section class="box newsite" id="siteBox" hidden aria-live="polite">
     <h2 class="hand" id="siteHead">새 현장 사진이 있어요</h2>
     <div class="siteList" id="siteList"></div>
@@ -180,6 +188,12 @@
         <button class="big" id="nvTitle" type="button">제목 복사</button>
         <p class="small">글쓰기 창이 안 열렸으면: <a id="nvLink" href="https://blog.naver.com/GoBlogWrite.naver" target="_blank" rel="noopener">네이버 글쓰기 열기</a> (네이버에 로그인돼 있어야 해요)</p>
       </div>
+      <div class="planMark" id="planMarkBox" hidden>
+        <p class="lbl" id="planMarkQ">네이버에 올렸어요?</p>
+        <button class="big" id="planMark" type="button">올림 표시</button>
+        <button class="ghost" id="planUndo" type="button" hidden>되돌리기</button>
+        <p class="small" id="planMarkInfo">발행까지 끝났으면 눌러 주세요. 글 계획에서 이 편이 끝난 것으로 바뀌고, 다음 편에는 이번 사진을 쓰지 않아요.</p>
+      </div>
       <button class="mid" id="pcAll" type="button">그림과 글 함께 복사</button>
       <p class="small" id="pcNote"></p>
       <p class="small" id="pcCloud" hidden>사진은 붙여 넣기용으로 하루 동안만 인터넷에 올려 두고 지워요. 주소를 아는 사람만 볼 수 있어요.</p>
@@ -250,6 +264,11 @@
         </div>
       </details>
     </div>
+    <div class="field" id="planSetBox" hidden>
+      <p class="lbl">글 계획 <span class="small">(노트북)</span></p>
+      <button class="mid" id="planSetBtn" type="button">글 계획 만들기</button>
+      <p class="small">사진 폴더의 집들을 한 집당 1~3편으로 나눠, 정한 요일에 한 편씩 올리는 순서표예요. 이 노트북에만 저장돼요.</p>
+    </div>
     <button class="mid" id="modeSwitch" type="button">체험 모드 끝내기</button>
     <div class="field" id="linkBox" hidden>
       <p class="lbl">설치 링크 <span class="small">(다른 노트북에 보내면 누르기만 해도 접속 코드가 들어가요)</span></p>
@@ -271,6 +290,13 @@
     <div id="fldList" class="fldList"></div>
     <button class="big" id="fldPut" type="button">고른 사진 넣기</button>
     <p class="small">폴더의 사진은 그대로 둬요. 넣는 사진은 이 노트북에서 줄여서 써요. (AI 열쇠로 쓸 때는 나누기·고르기를 위해 작게 줄인 사진을 AI에게 잠깐 보여 주고, 저장하지 않아요)</p>
+  </div>
+</div>
+
+<div class="sheet" id="planSheet" hidden role="dialog" aria-modal="true" aria-labelledby="planTitle">
+  <div class="sheet-in">
+    <div class="sheet-head"><h2 class="hand" id="planTitle">글 계획</h2><button class="ghost" data-close type="button">닫기</button></div>
+    <div id="planBody" class="planBody"></div>
   </div>
 </div>
 

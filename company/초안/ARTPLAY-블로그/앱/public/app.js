@@ -3,12 +3,12 @@
    글 규칙은 서버의 netlify/lib/prompt.mjs 한 곳에 있어요. 여기에는 화면과 마지막 안전 점검만 있어요. */
 (function () {
 "use strict";
-const APP_VERSION = "1.6.0 (2026-12-22, 설치 링크·새 현장 자동 찾기·네이버에 올리기)";
+const APP_VERSION = "1.7.0 (2026-12-22, 글 계획)";
 // 마우스가 있는 컴퓨터인지 (컴퓨터에서만 [그림과 글 함께 복사]가 보여요. 휴대폰은 그대로)
 const IS_PC = (() => { try { return matchMedia("(pointer: fine) and (hover: hover)").matches; } catch (_) { return false; } })();
 const $ = s => document.querySelector(s);
 const K = { code: "artplay-code", mode: "artplay-mode", hist: "artplay-history-v1", set: "artplay-settings-v1", paste: "artplay-paste", key: "artplay-ai-key",
-  lastType: "artplay-last-type", setupHide: "artplay-setup-hide", installed: "artplay-installed" };
+  lastType: "artplay-last-type", setupHide: "artplay-setup-hide", installed: "artplay-installed", plan: "artplay-plan-v1" };
 // 붙여 넣는 방식 기본값: "marks" = (나) 📷 사진 자리 표시 넣기, "bundle" = (가) 사진 한 묶음 + 글
 // 회장님 최종 답("사진 쉽게")이 오면 여기 한 줄만 바꾼다.
 const DEFAULT_PASTE = "marks";
@@ -481,9 +481,9 @@ function fldCount() {
   $("#fldHead").textContent = over.length ? "남은 자리: " + over.join(", ") + ". 넘치는 사진은 빠져요." : "";
 }
 // 살펴보기 → 묶기 → (AI) → 추리기. 체크(on)와 이유(why)를 정한다.
-async function fldCurate(list) {
+async function fldCurate(list) { // list의 x.side가 있으면 날짜 나누기 대신 그 단계로 시작 (글 계획)
   const byTime = fldByTime(list);
-  const items = list.map((x, i) => ({ ...x, side: byTime[i], on: false, hash: null, score: null, why: "", privacy: [], blur: false }));
+  const items = list.map((x, i) => ({ ...x, side: x.side || byTime[i], on: false, hash: null, score: null, why: "", privacy: [], blur: false }));
   for (let i = 0; i < items.length; i++) {
     if (i % 4 === 0) { fldInfo("사진 살펴보는 중… " + i + "/" + items.length + " (비슷한 사진·흐린 사진 찾기)"); await fldTick(); }
     Object.assign(items[i], await fldLook(items[i].f));
@@ -601,6 +601,7 @@ const SITE_GAP = 20e3; // 20초 안에 또 찾지 않는다
 const SITE_DAYS = 14, SITE_MAX = 5; // 폴더를 처음 연결해도 지난 현장이 줄줄이 뜨지 않게: 최근 14일 안 사진이 있는 현장만, 최대 5곳
 let siteAt = 0, siteWant = null, siteRun = false;
 async function siteCheck(force) {
+  planPaint();
   if (!FLD_OK || !fldDir || siteRun || busy || shrinking > 0 || fldBusy || $("#app").hidden) return;
   if (!force && Date.now() - siteAt < SITE_GAP) return;
   siteAt = Date.now(); siteRun = true;
@@ -608,14 +609,15 @@ async function siteCheck(force) {
     let ok = false; try { ok = (await fldDir.queryPermission({ mode: "read" })) === "granted"; } catch (_) {}
     if (!ok) { sitePaint(null); return; }
     let list; try { list = await fldScan(false); } catch (_) { return; }
-    const by = new Map();
+    const by = new Map(), planned = planDirSet(); // 글 계획에 들어간 집 폴더는 계획을 만든 뒤 새로 들어온 사진만 "새 현장"으로 띄운다
+    const S_new = (name, items) => name && planned.has(name) ? items.filter(x => x.f.lastModified > planned.get(name)) : items;
     list.forEach(x => {
       const name = x.path.indexOf("/") > 0 ? x.path.split("/")[0] : "";
       if (!by.has(name)) by.set(name, []);
       by.get(name).push(x);
     });
     const cut = Date.now() - SITE_DAYS * 864e5, last = S => Math.max(...S.items.map(x => x.f.lastModified));
-    sitePaint([...by.entries()].map(([name, items]) => ({ name, items })).filter(S => last(S) >= cut)
+    sitePaint([...by.entries()].map(([name, items]) => ({ name, items: S_new(name, items) })).filter(S => S.items.length && last(S) >= cut)
       .sort((a, b) => last(b) - last(a)).slice(0, SITE_MAX));
   } finally { siteRun = false; }
 }
@@ -700,6 +702,510 @@ function autoFill(name, items) {
   $("#gConsent").scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
+/* ---------- 글 계획 (1.7.0, 회장님 승인 2026-12-22 "글 계획 가능") ----------
+   사진 폴더 안의 집(현장) 폴더를 날짜 상관없이 모두 읽어, 집마다 1~3편(완공 후기 / 공간 편 / 공사 중 기록)으로 나누고
+   정한 요일(기본 화·금)에 한 편씩 올리는 순서표를 이 노트북 localStorage(K.plan)에 둔다. 서버에는 아무것도 저장하지 않는다.
+   · 계획을 만들 때는 AI를 부르지 않는다(돈 안 듦). 편 나누기 제안은 안쪽 폴더 이름·파일 이름(주방·욕실·공사중…)과 파일 날짜로만.
+   · 게시 동의·협찬·할인은 집마다 사장님이 직접 고른 값만 쓴다 (기본값 없음, 자동으로 정하지 않음). 동의 안 받음이면 계획에서 뺀다.
+   · 올리는 날 [오늘 글 쓰기] → 그 집 폴더에서 앞 편에 쓴(올림 표시한) 사진을 빼고, 편에 맞는 사진을 골라내기(fldCurate)로 골라
+     고르기 창 없이 바로 넣고, 폴더 이름·계획 값으로 채운 뒤 [글 만들기]를 누른다. 발행은 사람이 하고 [올림 표시]로 끝낸다.
+   · AI 열쇠가 없으면 체험 예시 글이 되므로 쓰지 않는다 (진짜 후기로 잘못 올라가지 않게). */
+const PLAN_ROOMS = ["주방", "욕실", "거실", "침실", "현관"];
+const PLAN_SMALL = 12, PLAN_ROOM_MIN = 6, PLAN_DUR_MIN = 5, PLAN_PARTS_MAX = 3; // 12장 미만은 1편, 공간 편은 그 공간 사진 6장 이상, 공사 중 기록은 5장 이상
+const PLAN_DOW = ["일", "월", "화", "수", "목", "금", "토"];
+const P_DUR = /공사\s*중|시공\s*중|공정|철거|목공|진행|during|process/i;
+const P_BEF = /^(공사|시공)?\s*전$|공사\s*전|시공\s*전|before|비포|기존/i;
+const P_AFT = /^(공사|시공)?\s*후$|공사\s*후|시공\s*후|after|애프터|완공|완성/i;
+const P_ROOM_AI = { "주방": /주방|부엌|키친|다이닝/, "욕실": /욕실|화장실|욕조|샤워/, "거실": /거실/, "침실": /침실|안방|아이방|작은방|드레스/, "현관": /현관|중문|신발/ };
+let planCur = null, planRun = false, pb = null;
+const p2 = n => (n < 10 ? "0" : "") + n;
+const ymd = d => d.getFullYear() + "-" + p2(d.getMonth() + 1) + "-" + p2(d.getDate());
+const ymdDate = s => { const a = String(s).split("-").map(Number); return new Date(a[0], a[1] - 1, a[2]); };
+const dayLabel = s => { const d = ymdDate(s); return (d.getMonth() + 1) + "/" + d.getDate() + "(" + PLAN_DOW[d.getDay()] + ")"; };
+const houseName = dir => String(dir).replace(/^\d{4,8}[\s_.-]+/, "") || dir;
+const partText = p => p === "done" ? "완공 후기" : p === "during" ? "공사 중 기록" : String(p).slice(5) + " 편";
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function chipBtn(t, on) { const b = el("button", "chip", t); b.type = "button"; b.setAttribute("aria-pressed", String(!!on)); return b; }
+function planLoad() { try { const p = JSON.parse(ls.get(K.plan, "null")); return p && Array.isArray(p.posts) && p.houses ? p : null; } catch (_) { return null; } }
+function planSave(p) { return ls.set(K.plan, JSON.stringify(p)); }
+function planInfo(t) { $("#planInfo").textContent = t || ""; }
+// 이 집에서 이미 쓴 사진 (올림 표시한 편 + 지난 계획에서 쓴 것)
+function planUsed(p, dir) {
+  const s = new Set(((p.houses[dir] || (p.past || {})[dir] || {}).prior) || []);
+  p.posts.forEach(x => { if (x.dir === dir && x.state === "done") (x.used || []).forEach(k => s.add(k)); });
+  return s;
+}
+// 계획에 든 집 폴더 → 계획을 만들 때 본 가장 새 사진 시각 (그 뒤에 들어온 사진은 "새 현장"으로 뜬다)
+function planDirSet() { const p = planLoad(), m = new Map(); if (p) Object.keys(p.houses).forEach(d => m.set(d, Number(p.houses[d].seenMax) || Infinity)); return m; }
+// 지난 계획에서 이미 올린 편 (계획을 새로 만들 때 다시 넣지 않는다)
+function planPosted(p, dir) {
+  const s = new Set(((p.houses[dir] || (p.past || {})[dir] || {}).posted) || []);
+  p.posts.forEach(x => { if (x.dir === dir && x.state === "done") s.add(x.part); });
+  return s;
+}
+
+/* 폴더 읽기 · 나누기 */
+async function planDirs() {
+  const out = [];
+  for await (const h of fldDir.values()) if (h.kind === "directory" && !h.name.startsWith(".")) out.push(h);
+  return out.sort((a, b) => a.name.localeCompare(b.name, "ko"));
+}
+// 집 폴더 안 사진 (안쪽 폴더 두 단계까지). 경로는 사진 폴더 기준 "집/안쪽/파일" (fldScan과 같은 모양)
+async function planScanHouse(dir) {
+  const out = [];
+  const walk = async (d, path, depth) => {
+    for await (const h of d.values()) {
+      if (h.kind === "file" && FLD_EXT.test(h.name)) { try { out.push({ f: await h.getFile(), path: path + h.name }); } catch (_) {} }
+      else if (h.kind === "directory" && depth < 2 && !h.name.startsWith(".")) await walk(h, path + h.name + "/", depth + 1);
+    }
+  };
+  await walk(dir, dir.name + "/", 0);
+  out.sort((a, b) => a.f.lastModified - b.f.lastModified);
+  return out;
+}
+function planRoomOf(text) { const hit = NAME_HOME.find(([re, v]) => v !== "전체" && re.test(text)); return hit ? hit[1] : ""; }
+// 사진마다 단계(side)와 공간(room): 안쪽 폴더 이름이 먼저, 없으면 파일 날짜(fldByTime). 공간은 안쪽 폴더·파일 이름의 낱말
+function planClassify(items) {
+  const byTime = fldByTime(items);
+  items.forEach((x, i) => {
+    const parts = x.path.split("/"), segs = parts.slice(1, -1), file = parts[parts.length - 1].replace(/\.[^.]+$/, "");
+    let side = "";
+    segs.forEach(s => { if (P_DUR.test(s)) side = "during"; else if (P_BEF.test(s)) side = "before"; else if (P_AFT.test(s)) side = "after"; });
+    x.side = side || byTime[i];
+    x.room = x.nroom = planRoomOf(segs.join(" ") + " " + file); // nroom: 이름으로 본 공간 (AI가 room을 덮어써도 남음)
+  });
+  return items;
+}
+function planCounts(items) {
+  const rc = {}; items.forEach(x => { if (x.room && x.side !== "during") rc[x.room] = (rc[x.room] || 0) + 1; });
+  return { rc, dur: items.filter(x => x.side === "during").length };
+}
+// 편 나누기 제안: 사진이 적으면 완공 후기 1편. 많으면 + 사진이 넉넉한 공간 편 + 공사 중 기록 (모두 3편까지)
+function planPropose(items) {
+  if (items.length < PLAN_SMALL) return ["done"];
+  const { rc, dur } = planCounts(items), wantDur = dur >= PLAN_DUR_MIN, parts = ["done"];
+  Object.keys(rc).filter(r => rc[r] >= PLAN_ROOM_MIN).sort((a, b) => rc[b] - rc[a]).slice(0, 2)
+    .forEach(r => { if (parts.length < PLAN_PARTS_MAX - (wantDur ? 1 : 0)) parts.push("room:" + r); });
+  if (wantDur) parts.push("during");
+  return parts;
+}
+function planGuess(name) {
+  const T = NAME_SHOP.some(([re]) => re.test(name)) ? "shop" : (NAME_HOME.some(([re]) => re.test(name)) || NAME_HOMEWORD.test(name)) ? "home" : (ls.get(K.lastType, "") === "shop" ? "shop" : "home");
+  const m = name.match(/(\d{1,3})\s*평/);
+  return { type: T, size: m ? sizeBucket(T, Number(m[1])) : "모름" };
+}
+function planNextDay(days, from) {
+  const d = from ? ymdDate(from) : new Date(); d.setHours(0, 0, 0, 0);
+  for (let i = 0; i < 7 && days.length; i++) { if (days.includes(d.getDay())) break; d.setDate(d.getDate() + 1); }
+  return ymd(d);
+}
+function weekNo(start, date) {
+  const s = ymdDate(start); s.setDate(s.getDate() - ((s.getDay() + 6) % 7)); // 시작 날짜가 든 주의 월요일
+  return Math.floor(Math.round((ymdDate(date) - s) / 864e5) / 7) + 1;
+}
+// 순서: 1바퀴 = 모든 집의 첫 편(완공 후기), 2바퀴 = 둘째 편 … 같은 집이 연달아 나오면 앞쪽 다른 집 글을 그 사이로 옮긴다
+function planSchedule(houses, days, start) {
+  const rounds = [];
+  houses.forEach(h => h.parts.forEach((pt, r) => { (rounds[r] = rounds[r] || []).push({ dir: h.dir, part: pt }); }));
+  const seq = [];
+  rounds.forEach(R => { if (seq.length && R.length > 1 && R[0].dir === seq[seq.length - 1].dir) R.push(R.shift()); seq.push(...R); });
+  for (let i = 1; i < seq.length; i++) {
+    if (seq[i].dir !== seq[i - 1].dir) continue;
+    for (let j = i - 2; j >= 0; j--) {
+      const x = seq[j];
+      if (x.dir === seq[i].dir) continue;
+      if (seq.slice(j + 1, i).some(y => y.dir === x.dir)) continue;               // 그 집의 다음 편보다 뒤로 가면 안 됨
+      if (j > 0 && j + 1 < seq.length && seq[j - 1].dir === seq[j + 1].dir) continue; // 빼낸 자리에 새로 연달아가 생기면 안 됨
+      seq.splice(j, 1); seq.splice(i - 1, 0, x); break;
+    }
+  }
+  const d = ymdDate(start), base = Date.now();
+  return seq.map((x, i) => {
+    for (let k = 0; k < 7 && !days.includes(d.getDay()); k++) d.setDate(d.getDate() + 1);
+    const date = ymd(d); d.setDate(d.getDate() + 1);
+    return { id: "p" + base + "-" + i, dir: x.dir, part: x.part, date, state: "todo", used: [] };
+  });
+}
+
+/* 계획 만들기 · 보기 (판) */
+async function planOpen(rebuild) {
+  if (!FLD_OK) return;
+  closeSheets();
+  if (!fldDir) { if (!(await fldChoose())) return; siteCheck(true); }
+  const p = planLoad();
+  if (p && rebuild !== true) { planView(p); openSheet("#planSheet"); return; }
+  await planBuild(p);
+}
+async function planBuild(old) {
+  const body = $("#planBody"); body.textContent = ""; $("#planTitle").textContent = "글 계획 만들기";
+  const info = el("p", "small", "집 폴더를 읽는 중…"); body.appendChild(info); openSheet("#planSheet");
+  if (!(await fldAllowed())) { info.textContent = "사진 폴더를 볼 수 있게 허용해 주세요. 크롬이 물으면 [허용]을 누르고 다시 열어 주세요."; return; }
+  const houses = [];
+  try {
+    const dirs = await planDirs();
+    for (let i = 0; i < dirs.length; i++) {
+      info.textContent = "집 폴더를 읽는 중… " + (i + 1) + "/" + dirs.length;
+      const items = planClassify(await planScanHouse(dirs[i]));
+      if (!items.length) continue;
+      const O = (old && (old.houses[dirs[i].name] || (old.past || {})[dirs[i].name])) || {}, g = planGuess(dirs[i].name), c = planCounts(items), prop = planPropose(items);
+      const posted = old ? [...planPosted(old, dirs[i].name)] : [], parts = prop.filter(x => !posted.includes(x));
+      houses.push({ dir: dirs[i].name, n: items.length, a: items[0].f.lastModified, z: items[items.length - 1].f.lastModified, rc: c.rc, dur: c.dur,
+        on: !(posted.length && !parts.length), // 편이 모두 끝난 집은 기본으로 빼 둔다
+        consent: "", region: "", perk: "", /* 계획을 새로 만들 때도 동의·협찬은 미리 채우지 않는다 (법·고객 약속) */ type: O.type || g.type, size: O.size || g.size, parts, prop, posted });
+    }
+  } catch (_) { info.textContent = "폴더를 읽지 못했어요. ① 사진의 [폴더 바꾸기]로 다시 골라 주세요."; return; }
+  if (!houses.length) { info.textContent = "사진 폴더 안에 집(현장)마다 만든 폴더가 없어요. 집마다 폴더를 만들고 사진을 넣어 주세요. (폴더 바로 안에 있는 사진은 계획에 넣지 않아요)"; return; }
+  const days = old && Array.isArray(old.days) && old.days.length ? old.days.slice() : [2, 5];
+  pb = { houses, days, start: planNextDay(days), startSet: false };
+  planBuildPaint();
+}
+function planBuildPaint() {
+  const body = $("#planBody"); body.textContent = "";
+  body.appendChild(el("p", "small", "사진 폴더 \"" + fldDir.name + "\"에서 집 폴더 " + pb.houses.length + "곳을 찾았어요 (날짜 상관없이 모두). 집마다 한 번만 골라 주세요. 게시 동의와 협찬·할인은 법과 고객 약속이라 꼭 직접 골라야 해요. 폴더 바로 안에 있는 사진은 넣지 않아요."));
+  pb.houses.forEach(h => body.appendChild(planHouseCard(h)));
+  const sch = el("div", "phouse");
+  sch.appendChild(el("p", "lbl", "올리는 요일과 시작 날짜"));
+  const dr = el("div", "prow2"), sd = document.createElement("input");
+  PLAN_DOW.forEach((t, d) => {
+    const b = chipBtn(t, pb.days.includes(d)); b.setAttribute("aria-label", t + "요일");
+    b.addEventListener("click", () => {
+      pb.days = pb.days.includes(d) ? pb.days.filter(x => x !== d) : pb.days.concat(d).sort();
+      b.setAttribute("aria-pressed", String(pb.days.includes(d)));
+      if (!pb.startSet && pb.days.length) { pb.start = planNextDay(pb.days); sd.value = pb.start; }
+    });
+    dr.appendChild(b);
+  });
+  sch.appendChild(dr);
+  sd.type = "date"; sd.id = "planStart"; sd.value = pb.start;
+  sd.addEventListener("change", () => { pb.start = sd.value; pb.startSet = true; });
+  const sl = el("label", "small", "시작 날짜 "); sl.appendChild(sd); sch.appendChild(sl);
+  sch.appendChild(el("p", "small", "한 주 2편(화·금)을 권해요. 같은 집이 연달아 나오지 않게 섞어요. 첫 바퀴는 집마다 완공 후기부터 올려요."));
+  body.appendChild(sch);
+  const err = el("p", "warnmsg"); err.id = "planErr"; err.hidden = true; err.setAttribute("role", "alert");
+  const go = el("button", "big", "순서표 만들기"); go.type = "button"; go.id = "planMake"; go.addEventListener("click", planMake);
+  const out = el("div", "planBody"); out.id = "planOut";
+  body.append(err, go, out);
+}
+function planHouseCard(h) {
+  const c = el("div", "phouse" + (h.on ? "" : " off"));
+  const top = el("label", "ph-top"), cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = h.on;
+  cb.addEventListener("change", () => { h.on = cb.checked; c.classList.toggle("off", !h.on); });
+  const m = el("div"); m.style.cssText = "flex:1;min-width:0";
+  const range = dayText(h.a) === dayText(h.z) ? dayText(h.a) : dayText(h.a) + "~" + dayText(h.z);
+  m.append(el("b", "", houseName(h.dir)), el("span", "small", "사진 " + h.n + "장 · " + range + (houseName(h.dir) !== h.dir ? " · 폴더 " + h.dir : "")));
+  top.append(cb, m); c.appendChild(top);
+  const reg = document.createElement("input"); reg.type = "text"; reg.maxLength = 30; reg.value = h.region; reg.hidden = h.consent !== "region";
+  reg.placeholder = "지역 (예: 수원 영통) — 동·호수, 단지명은 빼고"; reg.setAttribute("aria-label", houseName(h.dir) + " 지역");
+  reg.addEventListener("input", () => { h.region = reg.value; });
+  const row = (label, items, get, set) => {
+    const r = el("div", "prow2"); r.appendChild(el("p", "lbl", label));
+    items.forEach(it => {
+      const b = chipBtn(it.t, get() === it.v);
+      b.addEventListener("click", () => { set(it.v); r.querySelectorAll(".chip").forEach((x, i) => x.setAttribute("aria-pressed", String(get() === items[i].v))); });
+      r.appendChild(b);
+    });
+    return r;
+  };
+  c.appendChild(row("게시 동의", GROUPS.consent.items, () => h.consent, v => { h.consent = v; reg.hidden = v !== "region"; }));
+  c.appendChild(reg);
+  c.appendChild(row("협찬·할인", GROUPS.perk.items, () => h.perk, v => { h.perk = v; }));
+  // 종류 · 평수 (폴더 이름으로 짐작, 바꿀 수 있음)
+  const tr = el("div", "prow2"); tr.appendChild(el("p", "lbl", "종류 · 평수"));
+  const ts = document.createElement("select"), ss = document.createElement("select");
+  ts.setAttribute("aria-label", houseName(h.dir) + " 집/상점"); ss.setAttribute("aria-label", houseName(h.dir) + " 평수");
+  GROUPS.type.items.forEach(it => { const o = el("option", "", it.t); o.value = it.v; ts.appendChild(o); });
+  const fillSize = () => { ss.textContent = ""; SETS[h.type].size.forEach(v => { const o = el("option", "", v); o.value = v; ss.appendChild(o); }); if (!SETS[h.type].size.includes(h.size)) h.size = "모름"; ss.value = h.size; };
+  ts.value = h.type; fillSize();
+  ts.addEventListener("change", () => { h.type = ts.value; fillSize(); });
+  ss.addEventListener("change", () => { h.size = ss.value; });
+  tr.append(ts, ss); c.appendChild(tr);
+  // 몇 편으로
+  const pr = el("div", "prow2"); pr.appendChild(el("p", "lbl", "몇 편으로 나눌까요 (최대 3편)"));
+  const opts = ["done"].concat(PLAN_ROOMS.map(r => "room:" + r), ["during"]);
+  const note = el("p", "small");
+  const why = [];
+  if (h.n < PLAN_SMALL) why.push("사진이 " + PLAN_SMALL + "장보다 적어 한 편");
+  Object.keys(h.rc).forEach(r => why.push(r + " 사진 " + h.rc[r] + "장"));
+  if (h.dur) why.push("공사 중 사진 " + h.dur + "장(폴더 이름·날짜로 봄)");
+  const paintNote = t => { note.textContent = t || ("제안: " + h.prop.map(partText).join(" + ") + (why.length ? " (" + why.join(", ") + ")" : "")
+    + (h.posted.length ? " · 이미 올린 편(" + h.posted.map(partText).join(", ") + ")은 다시 넣지 않아요" : "")); };
+  opts.forEach(o => {
+    const cnt = o === "during" ? h.dur : o === "done" ? 0 : (h.rc[o.slice(5)] || 0);
+    const done = h.posted.includes(o);
+    const b = chipBtn(partText(o) + (done ? " (이미 올림)" : cnt ? " " + cnt + "장" : ""), h.parts.includes(o));
+    if (o === "done" || done) { b.disabled = true; b.title = done ? "지난 계획에서 이미 올렸어요" : "완공 후기는 늘 들어가요"; }
+    b.addEventListener("click", () => {
+      if (o === "done" || done) return;
+      if (h.parts.includes(o)) h.parts = h.parts.filter(x => x !== o);
+      else if (h.parts.length >= PLAN_PARTS_MAX) { paintNote("한 집은 3편까지예요. 다른 편을 먼저 빼 주세요."); return; }
+      else h.parts = opts.filter(x => x === o || h.parts.includes(x));
+      b.setAttribute("aria-pressed", String(h.parts.includes(o))); paintNote();
+    });
+    pr.appendChild(b);
+  });
+  paintNote(); c.append(pr, note);
+  return c;
+}
+function planMake() {
+  const err = $("#planErr"), out = $("#planOut"); out.textContent = ""; err.hidden = true;
+  const bad = [], on = pb.houses.filter(h => h.on), use = on.filter(h => h.consent && h.consent !== "none");
+  on.forEach(h => {
+    const n = houseName(h.dir);
+    if (!h.consent) bad.push(n + ": 게시 동의를 골라 주세요.");
+    else if (h.consent === "region" && !h.region.trim()) bad.push(n + ": 지역을 적어 주세요.");
+    if (h.consent !== "none" && !h.perk) bad.push(n + ": 협찬·할인을 골라 주세요.");
+    if (h.consent !== "none" && !h.parts.length) bad.push(n + ": 올릴 편이 없어요. 편을 고르거나 체크를 꺼 주세요.");
+  });
+  if (!pb.days.length) bad.push("올리는 요일을 하나 이상 골라 주세요.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(pb.start || "")) bad.push("시작 날짜를 골라 주세요.");
+  if (!bad.length && !use.length) bad.push("계획에 넣을 집이 없어요. (동의 안 받음인 집은 빠져요)");
+  if (bad.length) { err.textContent = bad.join(" "); err.hidden = false; err.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
+  const posts = planSchedule(use, pb.days, pb.start);
+  const left = on.filter(h => h.consent === "none").map(h => houseName(h.dir));
+  out.appendChild(el("p", "lbl", "모두 " + posts.length + "편 · " + weekNo(pb.start, posts[posts.length - 1].date) + "주 (" + dayLabel(posts[0].date) + " ~ " + dayLabel(posts[posts.length - 1].date) + ")"));
+  if (left.length) out.appendChild(el("p", "small", "게시 동의를 안 받은 집은 뺐어요: " + left.join(", ")));
+  out.appendChild(planTable(posts, pb.start, false));
+  const sv = el("button", "big", "이대로 저장"); sv.type = "button"; sv.id = "planSave";
+  sv.addEventListener("click", () => planSaveNew(use, posts));
+  out.append(sv, el("p", "small", "이 노트북에만 저장돼요. 저장한 뒤에도 [글 계획 보기]에서 편을 건너뛸 수 있어요."));
+  sv.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+function planSaveNew(use, posts) {
+  const old = planLoad(), houses = {}, past = {};
+  const keep = dir => ({ prior: old ? [...planUsed(old, dir)].slice(-400) : [], posted: old ? [...planPosted(old, dir)] : [] });
+  use.forEach(h => {
+    houses[h.dir] = Object.assign({ consent: h.consent, region: h.consent === "region" ? h.region.trim() : "", perk: h.perk, type: h.type, size: h.size, seenMax: h.z }, keep(h.dir));
+  });
+  // 이번 계획에서 빠진 집도 올린 편·쓴 사진 기록은 남긴다 (다음에 다시 만들 때 쓰려고)
+  if (old) Object.keys(old.houses).concat(Object.keys(old.past || {})).forEach(d => { if (!houses[d]) { const k = keep(d); if (k.prior.length || k.posted.length) past[d] = k; } });
+  const p = { v: 1, made: new Date().toISOString(), days: pb.days.slice().sort(), start: pb.start, houses, past, posts };
+  if (!planSave(p)) { const e = $("#planErr"); e.textContent = "저장하지 못했어요. 크롬 저장 공간을 확인해 주세요."; e.hidden = false; return; }
+  pb = null; closeSheets(); planInfo("✓ 글 계획을 저장했어요."); paintSetup(); planPaint(); siteCheck(true);
+}
+function planTable(posts, start, live) {
+  const t = el("table", "ptable"), hd = el("tr");
+  ["주", "날짜", "집", "편"].concat(live ? ["상태"] : []).forEach(x => hd.appendChild(el("th", "", x)));
+  const th = el("thead"); th.appendChild(hd); t.appendChild(th);
+  const tb = el("tbody");
+  posts.forEach(x => {
+    const tr = el("tr", x.state === "done" ? "done" : x.state === "skip" ? "skip" : "");
+    [weekNo(start, x.date) + "주", dayLabel(x.date), houseName(x.dir), partText(x.part)].forEach(v => tr.appendChild(el("td", "", v)));
+    if (live) {
+      const td = el("td");
+      const act = (label, to) => { const b = el("button", "ghost", label); b.type = "button"; b.setAttribute("aria-label", houseName(x.dir) + " " + partText(x.part) + " " + label); b.addEventListener("click", () => planSetState(x.id, to)); return b; };
+      if (x.state === "done") td.append(el("span", "", "✓ 올림 "), act("되돌리기", "todo"));
+      else if (x.state === "skip") td.append(el("span", "", "건너뜀 "), act("되살리기", "todo"));
+      else { if (x.date <= ymd(new Date())) td.appendChild(act("올림 표시", "done")); td.appendChild(act("건너뛰기", "skip")); }
+      tr.appendChild(td);
+    }
+    tb.appendChild(tr);
+  });
+  t.appendChild(tb);
+  return t;
+}
+function planView(p) {
+  $("#planTitle").textContent = "글 계획";
+  const body = $("#planBody"); body.textContent = "";
+  const n = s => p.posts.filter(x => x.state === s).length;
+  body.appendChild(el("p", "small", "시작 " + dayLabel(p.start) + " · " + p.days.map(d => PLAN_DOW[d]).join("·") + "요일 · 모두 " + p.posts.length + "편 (올림 " + n("done") + " · 남음 " + n("todo") + (n("skip") ? " · 건너뜀 " + n("skip") : "") + ")"));
+  body.appendChild(planTable(p.posts, p.start, true));
+  const re = el("button", "mid", "계획 새로 만들기"); re.type = "button"; re.addEventListener("click", () => planOpen(true));
+  body.append(re, el("p", "small", "날짜는 그대로 두고, 건너뛴 날은 비워 둬요. 새로 만들어도 이미 올린 편에 쓴 사진은 기억해서 다음 글에 다시 쓰지 않아요."));
+}
+// 편 상태 바꾸기: done(올림) / todo / skip(건너뛰기). 되돌리면 쓴 사진 기록도 지운다
+// 표에서 올림 표시하면(used 없음) 지난 글에 남은 그 편 글의 사진 기록을 쓴다. 없으면 표시만
+function planSetState(id, to, used) {
+  let noRec = false;
+  if (to === "done" && !used) {
+    const h = loadHist().find(r => r.planPost === id && !r.demo && Array.isArray(r.planKeys));
+    used = h ? h.planKeys : []; noRec = !h;
+  }
+  const p = planLoad(); if (!p) return;
+  const x = p.posts.find(y => y.id === id); if (!x) return;
+  x.state = to;
+  if (to === "done") { x.used = (used || []).slice(0, 40); x.doneAt = new Date().toISOString(); }
+  else { x.used = []; delete x.doneAt; }
+  planSave(p);
+  if (!$("#planSheet").hidden) { planView(p); if (noRec) $("#planBody").prepend(el("p", "warnmsg", "사진 기록 없이 올림 표시했어요: " + houseName(x.dir) + " — " + partText(x.part) + ". (이 노트북 지난 글에 그 편 글이 없어서, 다음 편에 같은 사진이 다시 나올 수 있어요)")); }
+  planPaint(); planMarkPaint();
+}
+
+/* 맨 위 카드: 오늘(또는 지난 날짜) 안 올린 편 */
+async function planPaint(perm) {
+  const box = $("#planBox");
+  const p = FLD_OK && mode === "live" && !$("#app").hidden ? planLoad() : null;
+  if (!p) { box.hidden = true; return; }
+  const today = ymd(new Date());
+  const todo = p.posts.filter(x => x.state === "todo").sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+  const due = todo.filter(x => x.date <= today), b = $("#planGo");
+  box.hidden = false; delete b.dataset.act;
+  if (!todo.length) { $("#planHead").textContent = "글 계획을 모두 올렸어요"; $("#planSub").textContent = "새 집 사진이 모이면 [글 계획 보기] → [계획 새로 만들기]."; b.hidden = true; return; }
+  if (!due.length) {
+    const nx = todo[0];
+    $("#planHead").textContent = "다음 글: " + dayLabel(nx.date) + " " + houseName(nx.dir) + " — " + partText(nx.part);
+    $("#planSub").textContent = "오늘은 올릴 글이 없어요. 남은 글 " + todo.length + "편."; b.hidden = true; return;
+  }
+  const t = due[0], late = due.filter(x => x.date < today).length;
+  $("#planHead").textContent = "오늘 올릴 글: " + houseName(t.dir) + " — " + partText(t.part);
+  const made = current && current.planPost === t.id && !current.demo;
+  $("#planSub").textContent = (late ? "밀린 글 " + late + "편 · " : "") + dayLabel(t.date) + " 차례 · 남은 글 " + todo.length + "편"
+    + (made ? " · 글을 만들었어요 — 아래 [네이버에 올리기] → 발행 → [올림 표시]" : "");
+  b.hidden = false;
+  let ok = perm;
+  if (fldDir && ok == null) { try { ok = !fldDir.queryPermission || (await fldDir.queryPermission({ mode: "read" })) === "granted"; } catch (_) { ok = false; } }
+  if (planRun) { b.textContent = "사진 고르는 중…"; b.disabled = true; return; }
+  if (!fldDir) { b.textContent = "사진 폴더 연결"; b.dataset.act = "pick"; }
+  else if (!ok) { b.textContent = "폴더 보기 허용"; b.dataset.act = "allow"; }
+  else b.textContent = made ? "오늘 글 다시 쓰기" : "오늘 글 쓰기";
+  b.disabled = busy || shrinking > 0 || fldBusy;
+}
+$("#planGo").addEventListener("click", async () => {
+  const b = $("#planGo"), act = b.dataset.act;
+  if (act === "pick") { if (await fldChoose()) { siteCheck(true); planPaint(); } return; }
+  if (act === "allow") { if (await fldAllowed()) { planInfo(""); siteCheck(true); planPaint(true); } else planInfo("크롬 창에서 [허용]을 눌러 주세요."); return; }
+  if (act === "key") { openSet(); $("#keyHow").open = true; $("#keyIn").focus(); return; }
+  const p = planLoad(); if (!p) return;
+  const today = ymd(new Date());
+  const t = p.posts.filter(x => x.state === "todo" && x.date <= today).sort((a, c) => a.date < c.date ? -1 : a.date > c.date ? 1 : 0)[0];
+  if (t) planWrite(t.id);
+});
+$("#planView").addEventListener("click", () => planOpen());
+
+// 사진 고르기 뒤 편에 맞게 다듬기 (fldItems·fldGroups의 체크를 바꾼다)
+function planKeep(side, k, why) {
+  const sc = x => x.score == null ? -1 : x.score;
+  fldItems.filter(x => x.on && x.side === side).sort((a, b) => ((b.use || 0) - (a.use || 0)) || (sc(b) - sc(a))).slice(k).forEach(x => { x.on = false; x.why = why; });
+}
+// 완공 후기에서 뒤 편(공간 편)에 쓸 사진을 남겨 두고, 빈 자리는 다른 사진으로 채운다
+function planReserve(rooms) {
+  if (!rooms.length) return;
+  const inRoom = r => rooms.find(R => r.nroom === R || (!!r.room && (P_ROOM_AI[R] || new RegExp(R)).test(r.room)));
+  rooms.forEach(R => { fldItems.filter(x => x.on && inRoom(x) === R).slice(2).forEach(x => { x.on = false; x.why = R + " 편에 남겨 뒀어요"; }); });
+  const reps = fldGroups.map(G => G.rep), sc = x => x.score == null ? -1 : x.score;
+  SIDES.forEach(S => {
+    let left = S.max - reps.filter(r => r.on && r.side === S.key).length;
+    reps.filter(r => !r.on && r.side === S.key && !inRoom(r) && !r.blur && !(r.privacy && r.privacy.length))
+      .sort((a, b) => ((b.use || 0) - (a.use || 0)) || (sc(b) - sc(a))).forEach(r => { if (left-- > 0) { r.on = true; r.why = ""; } });
+  });
+}
+function planRoomPick(room) {
+  const re = P_ROOM_AI[room] || new RegExp(room), reps = fldGroups.map(G => G.rep), hit = r => !!r.room && re.test(r.room);
+  if (!reps.some(hit)) return false;
+  reps.forEach(r => { if (r.on && !hit(r)) { r.on = false; r.why = room + " 사진이 아니라 이 편에서는 뺐어요"; } });
+  SIDES.forEach(S => {
+    let left = S.max - reps.filter(r => r.on && r.side === S.key).length;
+    reps.filter(r => !r.on && hit(r) && r.side === S.key && !r.blur && !(r.privacy && r.privacy.length))
+      .sort((a, b) => (b.use || 0) - (a.use || 0)).forEach(r => { if (left-- > 0) { r.on = true; r.why = ""; } });
+  });
+  return true;
+}
+function planMemo(p, post) {
+  const list = p.posts.filter(x => x.dir === post.dir), n = list.length, k = list.indexOf(post) + 1, room = post.part.slice(5);
+  const who = (p.houses[post.dir] || {}).type === "shop" ? "이 현장" : "이 집";
+  const head = n > 1 ? who + " 이야기 " + n + "편 중 " + k + "번째 글, '" + partText(post.part) + "'이에요." : who + " 한 편짜리 완공 후기예요.";
+  const focus = post.part === "done" ? (who === "이 현장" ? "공간" : "집") + " 전체가 어떻게 바뀌었는지를 중심으로."
+    : post.part === "during" ? "공사 과정(철거·설비·마감 순서와 신경 쓴 점)을 중심으로, 사진에 보이는 것만."
+    : room + "을 중심으로 쓰고 다른 공간은 짧게.";
+  return "[글 계획] " + head + " " + focus;
+}
+// [오늘 글 쓰기]: 사진 고르기 → 넣기 → 채우기 → 글 만들기
+async function planWrite(id) {
+  if (planRun || busy || shrinking > 0 || fldBusy) return;
+  planInfo("");
+  if (mode !== "live" || !code) { planInfo("접속 코드로 들어와야 글을 쓸 수 있어요. [설정] → [체험 끝내고 코드 넣기]."); return; }
+  if (!aiKey()) {
+    planInfo("AI 열쇠가 없어서 글을 쓰지 않았어요. 열쇠 없이 만들면 실제 현장이 아닌 체험 예시 글이 나와, 진짜 후기로 잘못 올라갈 수 있어요. [설정]에서 AI 열쇠를 넣은 뒤 다시 눌러 주세요.");
+    const b = $("#planGo"); b.textContent = "AI 열쇠 넣기"; b.dataset.act = "key"; return;
+  }
+  const p = planLoad(), post = p && p.posts.find(x => x.id === id); if (!post) return;
+  const H = p.houses[post.dir] || {};
+  if (!H.consent || H.consent === "none" || !H.perk) { planInfo("이 집의 게시 동의·협찬을 [글 계획 보기] → [계획 새로 만들기]에서 다시 골라 주세요."); return; }
+  const name = houseName(post.dir) + " — " + partText(post.part);
+  let ready = false, all = [], note = "";
+  planRun = true; fldBusy = true; fldPaint(); planPaint();
+  try {
+    if (!(await fldAllowed())) { planInfo("사진 폴더를 볼 수 있게 허용해 주세요."); return; }
+    planInfo(houseName(post.dir) + " 폴더를 읽는 중…");
+    let dirH = null;
+    for await (const h of fldDir.values()) if (h.kind === "directory" && h.name === post.dir) { dirH = h; break; }
+    if (!dirH) { planInfo("사진 폴더에서 \"" + post.dir + "\" 폴더를 찾지 못했어요. 폴더 이름을 바꿨다면 [글 계획 보기] → [계획 새로 만들기]."); return; }
+    all = planClassify(await planScanHouse(dirH));
+    const used = planUsed(p, post.dir), free = all.filter(x => !used.has(fldKey(x.path, x.f)));
+    const room = post.part.startsWith("room:") ? post.part.slice(5) : "";
+    let cands = free, named = false;
+    if (room) { const nm = free.filter(x => x.room === room); if (nm.length >= 3) { cands = nm; named = true; } else { const nd = free.filter(x => x.side !== "during"); if (nd.length) cands = nd; } }
+    if (!cands.length) { planInfo("이 편에 쓸 사진이 남지 않았어요 (앞 편에서 모두 썼어요). [글 계획 보기]에서 이 편을 건너뛰어 주세요."); return; }
+    resetInputs();
+    sel.type = new Set([H.type === "shop" ? "shop" : "home"]); setType(); paintChips(); // AI 사진 보기에 집/상점을 알려 준다
+    planInfo("사진 고르는 중… (" + cands.length + "장)");
+    const aiUsed = await fldCurate(cands.slice(-FLD_MAX));
+    const laterDur = p.posts.some(x => x.dir === post.dir && x.part === "during" && x.state === "todo" && x.id !== post.id);
+    if (post.part === "done") planReserve(p.posts.filter(x => x.dir === post.dir && x.state === "todo" && x.part.startsWith("room:")).map(x => x.part.slice(5)));
+    if (post.part === "done" && laterDur) planKeep("during", 1, "공사 중 기록 편에 남겨 뒀어요");
+    if (post.part === "during") planKeep("after", 2, "공사 중 기록 편이라 후 사진은 2장만");
+    if (room && !named && !(aiUsed && planRoomPick(room))) note = " (" + room + " 사진을 따로 찾지 못해 남은 사진에서 골랐어요. 사진 줄에서 빼거나 넣어 주세요)";
+    const on = fldItems.filter(x => x.on);
+    if (!on.length) { fldItems = []; fldGroups = []; fldSum = ""; fldInfo(""); planInfo("쓸 만한 사진을 고르지 못했어요. [폴더에서 새 사진 가져오기]로 직접 골라 주세요."); return; }
+    const keys = new Map();
+    for (const S of SIDES) {
+      const items = on.filter(x => x.side === S.key); if (!items.length) continue;
+      const a = $("#strip-" + S.key + " label.add"); if (!a) continue;
+      const added = (await addFiles(S.key, S.max, items.map(x => x.f), a)) || [];
+      items.forEach(x => { if (added.indexOf(x.f) >= 0) keys.set(x.f, fldKey(x.path, x.f)); });
+    }
+    fldItems = []; fldGroups = []; fldSum = ""; fldInfo("");
+    // 채우기: 폴더 이름·사진 날짜(autoFill) → 계획에 저장한 값으로 덮기
+    autoFill(post.dir, all);
+    const T = H.type === "shop" ? "shop" : "home";
+    if (one("type") !== T) { sel.type = new Set([T]); setType(); }
+    if (room && T === "home") sel.space = new Set([room]);
+    else if (!sel.space.size && T === "home") sel.space = new Set(["전체"]);
+    if (SETS[T].size.includes(H.size)) sel.size = new Set([H.size]);
+    sel.consent = new Set([H.consent]); $("#region").value = H.consent === "region" ? (H.region || "") : "";
+    sel.perk = new Set([H.perk]);
+    $("#memo").value = planMemo(p, post);
+    paintChips(); onChoice();
+    const skipped = all.length - free.length;
+    $("#autoNote").textContent = "글 계획대로 채웠어요: " + name + " · 사진 " + keys.size + "장" + (skipped ? " (앞 편에 쓴 사진 " + skipped + "장은 뺐어요)" : "") + note
+      + ". 게시 동의·협찬은 계획에서 고른 값이에요. 틀리면 눌러 바꾸고 [다시 만들기]를 눌러 주세요.";
+    $("#autoNote").hidden = false;
+    planCur = { id: post.id, keys };
+    ready = true;
+  } catch (_) { planInfo("폴더를 읽지 못했어요. 잠시 뒤 다시 눌러 주세요."); }
+  finally { planRun = false; fldBusy = false; fldPaint(); planPaint(); }
+  if (!ready) return;
+  planInfo("글 만드는 중… " + name);
+  await generate();
+  if (current && current.planPost === post.id) planInfo("✓ " + name + " 글이 나왔어요. 사진을 확인하고 [네이버에 올리기] → 발행 → [올림 표시]를 눌러 주세요.");
+  else planInfo($("#failBox").hidden ? "빈 칸을 골라 [글 만들기]를 눌러 주세요." : "글을 만들지 못했어요. 아래 안내를 봐 주세요.");
+  planPaint();
+}
+// 글에 계획 편 이름표를 붙인다 (지금 사진 줄에 남은 계획 사진만 '쓴 사진'으로)
+function planTag(r) {
+  if (!planCur || r.demo) return;
+  r.planPost = planCur.id;
+  r.planKeys = allPhotos().map(x => planCur.keys.get(x.file)).filter(Boolean);
+}
+// 결과 아래 "올렸어요? [올림 표시]"
+function planMarkPaint() {
+  const box = $("#planMarkBox"), r = current;
+  const p = r && r.planPost && !r.demo ? planLoad() : null, x = p && p.posts.find(y => y.id === r.planPost);
+  if (!x || !IS_PC || x.state === "skip") { box.hidden = true; return; }
+  const name = houseName(x.dir) + " — " + partText(x.part);
+  if (x.state === "done") {
+    $("#planMarkQ").textContent = "✓ 올림 표시했어요: " + name; $("#planMark").hidden = true; $("#planUndo").hidden = false;
+    $("#planMarkInfo").textContent = "잘못 눌렀으면 [되돌리기]."; box.hidden = false; return;
+  }
+  { // 계획 글이면 [네이버에 올리기]를 누르지 않아도 늘 보인다
+    $("#planMarkQ").textContent = "네이버에 올렸어요? (" + name + ")"; $("#planMark").hidden = false; $("#planUndo").hidden = true;
+    $("#planMarkInfo").textContent = "발행까지 끝났으면 눌러 주세요. 글 계획에서 이 편이 끝난 것으로 바뀌고, 다음 편에는 이번 사진 " + (r.planKeys || []).length + "장을 쓰지 않아요.";
+    box.hidden = false;
+  }
+}
+$("#planMark").addEventListener("click", () => { if (current && current.planPost) planSetState(current.planPost, "done", current.planKeys || []); });
+$("#planUndo").addEventListener("click", () => { if (current && current.planPost) planSetState(current.planPost, "todo"); });
+$("#planSetBtn").addEventListener("click", () => planOpen());
+
 /* ---------- 화면 바꾸기 ---------- */
 function show(which) {
   $("#gate").hidden = which !== "gate"; $("#app").hidden = which !== "app"; $("#topBtns").hidden = which !== "app";
@@ -725,7 +1231,7 @@ function paintMode() {
     b.addEventListener("click", openSet); bar.appendChild(b);
   }
   $("#modeSwitch").textContent = mode === "demo" ? "체험 끝내고 코드 넣기" : "체험 모드로 보기";
-  paintSetup();
+  paintSetup(); planPaint();
 }
 
 /* ---------- 처음 설정 도우미 (1.6.0, 노트북) ----------
@@ -749,6 +1255,7 @@ function paintSetup() {
     { done: !!(st.contact || st.area || st.warranty), t: "연락처와 ARTPLAY 안내 넣기", btn: "넣기", go: () => { openSet(); $("#contactIn").focus(); } }
   ];
   if (FLD_OK) steps.push({ done: !!fldDir, t: "현장 사진 폴더 연결 (안에 현장마다 폴더)", btn: "연결", go: async () => { if (await fldChoose()) siteCheck(true); } });
+  if (FLD_OK) steps.push({ done: !!planLoad(), t: "글 계획 만들기 (가진 집 사진을 주 2편씩 나눠 올리는 순서표)", btn: "만들기", go: () => planOpen() });
   if (steps.every(s => s.done)) { box.hidden = true; return; }
   const ol = $("#setupList"); ol.textContent = "";
   steps.forEach(s => {
@@ -894,6 +1401,7 @@ function renderResult(r) {
   $("#demoWarn").hidden = !r.demo; $("#demoWarn").textContent = DEMO_WARN;
   paintPaste();
   $("#fbBox").hidden = true; $("#nvStep").hidden = true;
+  planMarkPaint();
   $("#result").hidden = false;
   requestAnimationFrame(() => { fit($("#rBody")); fit($("#rSummary")); fit($("#rTags")); });
 }
@@ -1252,6 +1760,7 @@ async function runLive() {
     const r = { id: Date.now(), date: new Date().toISOString(), space: (f.type === "shop" ? "상점 · " : "집 · ") + f.spaces.join(", "), sel: 0,
       titles: p.titles.length ? p.titles : ["(제목 없음)"], summary: p.summary, body: p.body, tags: p.tags, checks: p.checks,
       alerts: alerts.concat(safety(p, f)), order, photoKey: photoKey() };
+    planTag(r); // 글 계획으로 쓴 글이면 그 편 이름표
     renderResult(r); addHistory(r);
     $("#result").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (e) {
@@ -1271,7 +1780,7 @@ function resetInputs() {
   ["#spaceEtc", "#region", "#memo", "#cost", "#quote", "#shopName", "#seats"].forEach(id => { $(id).value = ""; });
   setType();
   descCache = null; current = null; $("#result").hidden = true; $("#failBox").hidden = true; $("#more").open = false;
-  $("#autoNote").hidden = true; $("#nvStep").hidden = true;
+  $("#autoNote").hidden = true; $("#nvStep").hidden = true; planCur = null;
   paintChips(); renderPhotos(); msg("");
 }
 $("#newBtn").addEventListener("click", () => { resetInputs(); window.scrollTo({ top: 0, behavior: "smooth" }); });
@@ -1511,6 +2020,7 @@ function upFail(e) {
 $("#pcAll").addEventListener("click", async () => {
   const b = $("#pcAll");
   if (!current || b.disabled || pcBusy === "up") return;
+  planMarkPaint();
   const text = warnText(plainText()), n = buildPieces().filter(p => p.kind === "img").length;
   // 사진이 없거나 이미 다 올렸으면 (또는 "한 번 더 누르세요" 뒤) 바로 복사
   if (!n || !needUpload().length) { pcBusy = ""; pcDone(await copyHtml(warnHtml(buildHtml()), text), n, text); return; }
@@ -1574,6 +2084,7 @@ function nvPaint() {
 $("#nvGo").addEventListener("click", async () => {
   const b = $("#nvGo");
   if (!current || b.disabled || pcBusy === "up" || preUp) return;
+  planMarkPaint();
   const text = warnText(plainText());
   const upOk = !!upCode();
   const n = upOk ? buildPieces().filter(p => p.kind === "img").length : 0; // 코드 없는 체험은 사진을 올리지 않으니 글만
@@ -1628,13 +2139,14 @@ function renderHist() {
 
 /* ---------- 판 열고 닫기 ---------- */
 function openSheet(id) { $("#shade").hidden = false; $(id).hidden = false; const c = $(id).querySelector("[data-close]"); if (c) c.focus(); }
-function closeSheets() { $("#shade").hidden = true; $("#histSheet").hidden = true; $("#setSheet").hidden = true; $("#fldSheet").hidden = true; fldRelease(); }
+function closeSheets() { $("#shade").hidden = true; $("#histSheet").hidden = true; $("#setSheet").hidden = true; $("#fldSheet").hidden = true; $("#planSheet").hidden = true; fldRelease(); }
 function openSet() {
   const s = settings();
   $("#contactIn").value = s.contact || ""; $("#sArea").value = s.area || ""; $("#sDirect").value = s.direct || "";
   $("#sWarranty").value = s.warranty || ""; $("#sLicense").value = s.license || ""; $("#sPrep").value = s.prep || "";
   $("#sTags").value = s.tags || ""; $("#setInfo").textContent = "";
   $("#linkBox").hidden = !(code || ls.get(K.code, "")); $("#linkCopy").textContent = "설치 링크 복사";
+  $("#planSetBox").hidden = !FLD_OK; $("#planSetBtn").textContent = planLoad() ? "글 계획 보기" : "글 계획 만들기";
   paintKey(); $("#keyIn").value = ""; $("#keyIn").type = "password"; $("#keyShow").textContent = "보기"; $("#keyShow").setAttribute("aria-pressed", "false"); $("#keyInfo").textContent = "";
   openSheet("#setSheet");
 }

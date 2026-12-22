@@ -185,3 +185,24 @@ textarea.paper{min-height:120px}
 .site .mid{flex:0 0 auto;width:auto;padding:0 16px}
 .nvStep{display:flex;flex-direction:column;gap:8px;border:1.5px dashed var(--muted);border-radius:10px;padding:10px 12px}
 .nvStep .howto{margin:0}
+/* 1.7.0 글 계획 */
+.plan .ghost{align-self:flex-start}
+.planBody{display:flex;flex-direction:column;gap:12px}
+.phouse{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg);display:flex;flex-direction:column;gap:8px}
+.phouse.off{opacity:.55}
+.phouse .ph-top{display:flex;gap:10px;align-items:center}
+.phouse .ph-top input[type=checkbox]{width:22px;height:22px;flex:0 0 auto}
+.phouse .ph-top b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.phouse .prow2{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.phouse .prow2 .lbl{flex:0 0 100%;font-size:15px}
+.phouse .chip{min-height:38px;padding:0 12px;font-size:15px}
+.phouse select,.planBody select,.planBody input[type=date]{font:inherit;font-size:16px;min-height:40px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:inherit;padding:0 8px}
+.ptable{width:100%;border-collapse:collapse;font-size:15px}
+.ptable th,.ptable td{border-bottom:1px solid var(--line);padding:6px 4px;text-align:left;vertical-align:middle}
+.ptable th{font-size:14px;color:var(--muted);font-weight:600}
+.ptable tr.done td{color:var(--muted)}
+.ptable tr.skip td{color:var(--muted);text-decoration:line-through}
+.ptable tr.skip td:last-child{text-decoration:none}
+.ptable .ghost{min-height:36px;padding:0 10px;font-size:14px}
+.planMark{display:flex;flex-direction:column;gap:8px;border:2px solid var(--text);border-radius:10px;padding:10px 12px}
+.planMark .ghost{align-self:flex-start}
