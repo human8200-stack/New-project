@@ -1,3 +1,12 @@
+// ╔══════════════════════════════════════════════════════════════════════════════════════╗
+// ║  ⚠ 바꾸지 말 것 — 블로그 사진 보관 장소 (2026-12-24 회장님 승인)                          ║
+// ║  ARTPLAY 블로그에 올라간 글의 사진은 이 주소를 그대로 보여 준다 (네이버가 가져가지 않음).        ║
+// ║  ① 사진 주소 모양: /api/img/<id>.jpg  — 앱 버전·파일 구조가 바뀌어도 이 모양을 바꾸지 않는다.   ║
+// ║  ② 저장소 이름: Netlify Blobs "artplay-photos-v1" (사진 전용. 앱의 다른 기록과 섞지 않는다).     ║
+// ║     1.7.3까지 쓰던 "artplay-img"는 읽기용으로 계속 확인한다 (그 안 사진도 계속 보이게).          ║
+// ║  ③ 사진을 지우는 코드를 넣지 않는다. 이 사이트(Netlify 사이트)를 지우면 블로그 사진이 모두 깨진다. ║
+// ║  사진을 옮겨야 하면: 앱 [설정] → [사진 장부 내려받기]로 어느 글에 어느 사진을 썼는지 보고 다시 올린다. ║
+// ╚══════════════════════════════════════════════════════════════════════════════════════╝
 // 블로그 사진 보관 (노트북 [그림과 글 함께 복사]·[네이버에 올리기]용)
 //   POST /api/img            몸통 = 사진 1장 (image/jpeg, 1.5MB까지)  → { ok, id, path: "/api/img/<id>.jpg", left }
 //   GET  /api/img/<id>.jpg   그 사진 (image/jpeg, 1년 캐시 — 내용이 바뀌지 않는 주소)
@@ -15,42 +24,46 @@ export const IP_DAILY = 60;            // 같은 IP 하루 60장
 export const ALL_DAILY = 1500;         // 앱 전체 하루 1500장 (마지막 안전줄)
 const ID_RE = /^([0-9a-z]{6,11})-([A-Za-z0-9_-]{22})$/;
 
-let memImg = null; // 내 컴퓨터 시험(dev-server.mjs)에서만 쓰는 임시 사진 보관
-function memImgStore() {
-  if (!memImg) {
+export const PHOTO_STORE = "artplay-photos-v1"; // 사진 전용 저장소 (새로 올리는 사진). 이름을 바꾸지 않는다
+export const OLD_STORE = "artplay-img";         // 1.7.3까지의 저장소 (읽기만)
+const memImg = {}; // 내 컴퓨터 시험(dev-server.mjs)에서만 쓰는 임시 사진 보관 (저장소 이름마다)
+function memImgStore(name) {
+  if (!memImg[name]) {
     const m = new Map();
-    memImg = {
+    memImg[name] = {
       async set(k, buf) { m.set(k, Buffer.from(buf)); },
-      async get(k) { return m.has(k) ? m.get(k) : null; },
-      async delete(k) { m.delete(k); },
-      async keys() { return [...m.keys()]; }
+      async get(k) { return m.has(k) ? m.get(k) : null; }
     };
   }
-  return memImg;
+  return memImg[name];
 }
-let imgStorePromise = null;
-function getImgStore() {
-  if (globalThis.__ARTPLAY_TEST_IMG_STORE__) return Promise.resolve(globalThis.__ARTPLAY_TEST_IMG_STORE__);
-  if (process.env.ARTPLAY_LOCAL_DEV === "1") return Promise.resolve(memImgStore());
-  if (!imgStorePromise) {
-    imgStorePromise = (async () => {
+const imgStores = {};
+function getImgStore(name = PHOTO_STORE) {
+  const t = globalThis.__ARTPLAY_TEST_IMG_STORES__; if (t && t[name]) return Promise.resolve(t[name]);
+  if (process.env.ARTPLAY_LOCAL_DEV === "1") return Promise.resolve(memImgStore(name));
+  if (!imgStores[name]) {
+    imgStores[name] = (async () => {
       try {
         const { getStore } = await import("@netlify/blobs");
-        const s = getStore({ name: "artplay-img" });
-        return {
+        const s = getStore({ name });
+        return {   // 지우기(delete)는 일부러 만들지 않는다
           async set(k, buf) { await s.set(k, new Blob([buf], { type: "image/jpeg" })); },
-          async get(k) { const v = await s.get(k, { type: "arrayBuffer" }); return v ? Buffer.from(v) : null; },
-          async delete(k) { await s.delete(k); },
-          async keys() { const r = await s.list(); return (r.blobs || []).map(b => b.key); }
+          async get(k) { const v = await s.get(k, { type: "arrayBuffer" }); return v ? Buffer.from(v) : null; }
         };
       } catch (e) {
         console.error("[img] Netlify Blobs를 쓸 수 없어요:", e && e.message);
-        imgStorePromise = null;
+        imgStores[name] = null;
         const err = new Error("no_store"); err.code = "no_store"; throw err;
       }
     })();
   }
-  return imgStorePromise;
+  return imgStores[name];
+}
+// 사진 읽기: 사진 전용 저장소 → 없으면 예전 저장소
+async function readPhoto(id) {
+  const b = await (await getImgStore(PHOTO_STORE)).get(id);
+  if (b) return b;
+  try { return await (await getImgStore(OLD_STORE)).get(id); } catch (_) { return null; }
 }
 
 // id = 올린 시각(36진수) + "-" + 무작위 22글자 (짐작할 수 없음). 시각은 기록용 (지우는 데는 쓰지 않음)
@@ -99,7 +112,7 @@ async function handle(req, context) {
   // 같은 사진이 이미 있으면 같은 주소를 다시 쓴다
   try {
     const prev = await store.get(hk), pid = prev ? prev.toString("utf8") : "";
-    if (pid && Number.isFinite(idTime(pid)) && await store.get(pid)) return json(200, { ok: true, id: pid, path: "/api/img/" + pid + ".jpg", left, same: true });
+    if (pid && Number.isFinite(idTime(pid)) && await readPhoto(pid)) return json(200, { ok: true, id: pid, path: "/api/img/" + pid + ".jpg", left, same: true });
   } catch (_) {}
   const id = newId();
   await store.set(id, buf);
@@ -113,8 +126,7 @@ async function serve(pathname) {
   const t = idTime(id);
   const gone = () => new Response("not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
   if (!Number.isFinite(t)) return gone();
-  const store = await getImgStore();
-  const buf = await store.get(id);   // 1.8.0: 오래됐다고 지우지 않는다
+  const buf = await readPhoto(id);   // 1.8.0: 오래됐다고 지우지 않는다. 새 저장소 → 예전 저장소 순으로 찾는다
   if (!buf) return gone();
   return new Response(buf, {
     status: 200,

@@ -3,7 +3,7 @@
    글 규칙은 서버의 netlify/lib/prompt.mjs 한 곳에 있어요. 여기에는 화면과 마지막 안전 점검만 있어요. */
 (function () {
 "use strict";
-const APP_VERSION = "1.8.0 (2026-12-24, 붙인 사진 계속 보관)";
+const APP_VERSION = "1.8.0 (2026-12-24, 붙인 사진 계속 보관·사진 장부)";
 // 마우스가 있는 컴퓨터인지 (컴퓨터에서만 [그림과 글 함께 복사]가 보여요. 휴대폰은 그대로)
 const IS_PC = (() => { try { return matchMedia("(pointer: fine) and (hover: hover)").matches; } catch (_) { return false; } })();
 const $ = s => document.querySelector(s);
@@ -244,6 +244,7 @@ function setupDrop() {
 const FLD_OK = IS_PC && typeof window.showDirectoryPicker === "function" && window.isSecureContext !== false;
 const FLD_EXT = /\.(jpe?g|png|heic|heif|webp)$/i, FLD_MAX = 400, FLD_SEEN_MAX = 2000;
 const FLD_AI_MAX = 30, FLD_GAP = 6 * 3600e3; // AI로 보는 최대 장수(묶고 추린 대표 사진), 다른 날 묶음으로 보는 간격(6시간)
+const fldPathOf = new WeakMap(); // 넣은 파일 → 사진 폴더 안 경로 (사진 장부용)
 let fldDir = null, fldSeen = [], fldItems = [], fldUrls = [], fldBusy = false, fldHow = "time";
 const fldKey = (path, f) => path + "|" + f.size + "|" + f.lastModified;
 function idb(op, key, val) {
@@ -595,6 +596,7 @@ async function fldPut() {
     const items = on.filter(x => x.side === S.key); if (!items.length) continue;
     const a = $("#strip-" + S.key + " label.add");
     if (!a) { msg(S.label + " 사진은 " + S.max + "장까지 넣을 수 있어요."); continue; }
+    items.forEach(x => fldPathOf.set(x.f, x.path)); // 사진 장부에 원본 경로를 적으려고
     const added = (await addFiles(S.key, S.max, items.map(x => x.f), a)) || [];
     items.forEach(x => { if (added.indexOf(x.f) >= 0) done.push(fldKey(x.path, x.f)); });
   }
@@ -1234,6 +1236,7 @@ async function planWrite(id) {
     for (const S of SIDES) {
       const items = on.filter(x => x.side === S.key); if (!items.length) continue;
       const a = $("#strip-" + S.key + " label.add"); if (!a) continue;
+      items.forEach(x => fldPathOf.set(x.f, x.path)); // 사진 장부에 원본 경로를 적으려고
       const added = (await addFiles(S.key, S.max, items.map(x => x.f), a)) || [];
       items.forEach(x => { if (added.indexOf(x.f) >= 0) keys.set(x.f, fldKey(x.path, x.f)); });
     }
@@ -2086,8 +2089,43 @@ function paintPc() {
     ? (!upCode() && needUpload().length ? NO_CODE_UP : pasteMode() === "bundle" ? "사진 " + n + "장이 글 맨 위에 순서대로 들어가요. 이 방식은 사진 밑에 글이 오지 않아요." : "사진 " + n + "장이 글 사이 제자리에 들어가요. 설명 문장은 사진 바로 아래에 붙어요.")
     : "사진은 방금 만든 글에서만 함께 복사돼요. 지금은 글만 복사돼요.";
 }
+/* ---------- 사진 장부 (1.8.0, 회장님 승인) ----------
+   블로그에 붙인 사진이 우리 서버 주소로 남으므로, 나중에 사이트를 옮겨야 할 때 같은 사진을 다시 올려 글을 고칠 수 있게
+   "어느 글(날짜·제목·현장/편)에 어떤 사진(원본 폴더 경로·파일 이름, 올린 주소)"을 썼는지 이 노트북 IndexedDB("ledger")에 오래 남긴다.
+   지난 글(10개)과 따로, 최근 LEDGER_MAX편까지. [설정] → [사진 장부 내려받기]로 CSV(엑셀) 파일. */
+const LEDGER_MAX = 3000;
+async function ledgerAdd() {
+  try {
+    const r = current; if (!r || r.demo) return;
+    const live = allPhotos(), rows = [];
+    for (let k = 1; k <= live.length; k++) {
+      const im = imgOf(k); if (!im || !im.url) continue;
+      const p = live[k - 1], f = p.file;
+      rows.push({ n: k, side: p.side, path: (f && fldPathOf.get(f)) || "", name: (f && f.name) || "", url: im.url });
+    }
+    if (!rows.length) return;
+    let pl = "";
+    if (r.planPost) { const P = planLoad(), x = P && P.posts.find(y => y.id === r.planPost); if (x) pl = houseName(x.dir) + " — " + partText(x.part); }
+    const e = { id: r.id, at: new Date().toISOString(), title: r.titles[r.sel] || "", space: r.space || "", plan: pl, photos: rows };
+    const L = await idbGet("ledger"), list = (Array.isArray(L) ? L : []).filter(x => x.id !== r.id);
+    list.unshift(e); await idbSet("ledger", list.slice(0, LEDGER_MAX));
+  } catch (_) {}
+}
+async function ledgerDownload() {
+  const info = $("#ledgerInfo"), L = await idbGet("ledger"), list = Array.isArray(L) ? L : [];
+  if (!list.length) { info.textContent = "아직 기록이 없어요. 노트북에서 [네이버에 올리기]나 [그림과 글 함께 복사]로 사진을 붙이면 적혀요."; return; }
+  const q = v => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
+  const lines = [["복사한 날", "글 제목", "현장·공간", "글 계획 편", "사진 번호", "전·공사 중·후", "사진 폴더 안 경로", "파일 이름", "올린 사진 주소"].map(q).join(",")];
+  list.forEach(e => e.photos.forEach(p => lines.push([new Date(e.at).toLocaleString("ko-KR"), e.title, e.space, e.plan, p.n, p.side, p.path || "(직접 넣은 사진)", p.name, p.url].map(q).join(","))));
+  const blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" }); // 엑셀에서 한글이 안 깨지게 BOM
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "ARTPLAY-photo-ledger-" + new Date().toISOString().slice(0, 10) + ".csv"; // 파일 이름은 영문 (한글 이름은 크롬이 "download"로 바꾸는 경우가 있음)
+  document.body.appendChild(a); a.click(); setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 4000);
+  info.textContent = "✓ 글 " + list.length + "편 · 사진 " + (lines.length - 1) + "줄을 내려받았어요 (다운로드 폴더).";
+}
+$("#ledgerGet").addEventListener("click", ledgerDownload);
 function pcDone(how, n, text) {
   const b = $("#pcAll");
+  if (how === "html" && n) ledgerAdd();
   if (how === "html") { b.textContent = n ? "✓ 그림 " + n + "장과 글 복사됨" : "✓ 복사됨"; $("#fbBox").hidden = true; }
   else if (how === "text") { b.textContent = "✓ 글만 복사됨 (사진은 한 칸씩 복사로)"; }
   else { b.textContent = "복사가 안 됐어요"; showFb(text); }
@@ -2179,6 +2217,7 @@ $("#nvGo").addEventListener("click", async () => {
   }
   const how = await copyHtml(warnHtml(buildHtml(!n)), text);
   if (!how) { b.disabled = false; nvPaint(); showFb(text); return; }
+  if (how === "html" && n) ledgerAdd();
   const w = window.open(NAVER_WRITE, "_blank"); // "noopener"를 주면 크롬은 늘 null을 돌려줘서, 열린 뒤 끊는다
   if (w) try { w.opener = null; } catch (_) {}
   b.dataset.state = "done"; b.disabled = false;
@@ -2230,7 +2269,7 @@ function openSet() {
   $("#sWarranty").value = s.warranty || ""; $("#sLicense").value = s.license || ""; $("#sPrep").value = s.prep || "";
   $("#sTags").value = s.tags || ""; $("#setInfo").textContent = "";
   $("#linkBox").hidden = !(code || ls.get(K.code, "")); $("#linkCopy").textContent = "설치 링크 복사";
-  $("#planSetBox").hidden = !FLD_OK; $("#planSetBtn").textContent = planLoad() ? "글 계획 보기" : "글 계획 만들기";
+  $("#planSetBox").hidden = !FLD_OK; $("#ledgerBox").hidden = !IS_PC; $("#ledgerInfo").textContent = ""; $("#planSetBtn").textContent = planLoad() ? "글 계획 보기" : "글 계획 만들기";
   paintKey(); $("#keyIn").value = ""; $("#keyIn").type = "password"; $("#keyShow").textContent = "보기"; $("#keyShow").setAttribute("aria-pressed", "false"); $("#keyInfo").textContent = "";
   openSheet("#setSheet");
 }
