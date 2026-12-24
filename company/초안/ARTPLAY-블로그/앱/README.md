@@ -147,3 +147,6 @@ SHOP_CODES=artplay:시험코드-1234 node dev-server.mjs
 **붙여 넣는 방식 기본값**: `public/app.js` 맨 위 `DEFAULT_PASTE` 한 줄 (`"marks"` = (나), `"bundle"` = (가)). 회장님 답이 오면 바꿔요.
 
 **바꾸면 같이 할 것**: 화면 파일(public/)을 고치면 `app.js`의 `APP_VERSION`과 `sw.js`의 `CACHE`를 하나 올려요.
+
+**사진을 지워 달라는 요청이 오면 (1.8.0부터 사진은 저절로 지워지지 않음)**
+- 고객이 게시 동의를 거두거나 개인정보가 찍힌 사진이 올라갔을 때: ① 네이버 글에서 그 사진을 먼저 지우고 발행 ② 앱 [설정] → [사진 장부 내려받기]로 그 사진 주소(`/api/img/<id>.jpg`)를 찾기 ③ 회사(운영팀)에 주소를 전달 → 넷리파이 관리 화면 Blobs 저장소 `artplay-photos-v1`(옛 사진은 `artplay-img`)에서 그 `<id>`만 지움. 지우기 전 회장님 결재.
