@@ -3,7 +3,7 @@
    글 규칙은 서버의 netlify/lib/prompt.mjs 한 곳에 있어요. 여기에는 화면과 마지막 안전 점검만 있어요. */
 (function () {
 "use strict";
-const APP_VERSION = "1.7.3 (2026-12-22, 모든 현장 보기)";
+const APP_VERSION = "1.8.0 (2026-12-24, 붙인 사진 계속 보관)";
 // 마우스가 있는 컴퓨터인지 (컴퓨터에서만 [그림과 글 함께 복사]가 보여요. 휴대폰은 그대로)
 const IS_PC = (() => { try { return matchMedia("(pointer: fine) and (hover: hover)").matches; } catch (_) { return false; } })();
 const $ = s => document.querySelector(s);
@@ -1901,13 +1901,13 @@ Object.keys(COPY).forEach(id => {
 // 본문의 "📷 사진 n: …" 줄 자리에 사진 n(넣은 순서: 전 → 공사 중 → 후)을 넣고, 바로 아래 설명 1문장이 이어진다.
 // 사진은 방금 만든 글에서만 들어간다 (지난 글에는 사진이 없어 글만 복사).
 // 네이버 블로그 PC 편집기에 붙이면 사진+글이 섞여 들어가는 것을 회장님이 확인함 (2026-11-11, 영양 노트 앱).
-// 네이버는 data: 그림을 "허용되지 않는 사진"으로 막는다 → 누르면 사진을 먼저 /api/img 에 올리고(하루 뒤 지움)
+// 네이버는 data: 그림을 "허용되지 않는 사진"으로 막는다 → 누르면 사진을 먼저 /api/img 에 올리고(1.8.0부터 지우지 않고 계속 보관 — 네이버가 이 주소를 그대로 보여 줌)
 // https 주소로 <img>를 넣어 복사한다. 올리기에 실패하면 data: 로 복사하지 않고 "한 칸씩 복사"를 안내한다.
 const MARK_RE = /^\s*📷\s*사진\s*(\d+)(?!\d)/;
 const PC_EDGE = 1280, PC_Q = 0.82; // 붙여 넣을 사진 크기 (긴 변 1280px JPEG)
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const PC_HOWTO = ["크롬에서 네이버 블로그 → 글쓰기", "[제목만]을 눌러 제목 칸에 붙여넣기(Ctrl+V)", "본문 칸을 누르고 [그림과 글 함께 복사] → 붙여넣기(Ctrl+V)", "사진 순서·{연락처}를 한 번 보고 발행"];
-const UP_KEEP = 23 * 3600e3; // 서버는 24시간 뒤 지우므로, 23시간 지난 주소는 다시 올린다
+const UP_KEEP = Infinity; // 1.8.0: 서버가 사진을 지우지 않으므로 한 번 올린 주소를 계속 쓴다
 let pcJob = null, piecesKey = "", pcBusy = "";
 function isLive() { return !!(current && current.photoKey && allPhotos().length && current.photoKey === photoKey()); }
 function imgOf(k) { if (!isLive() || !pcJob || pcJob.key !== current.photoKey) return null; return pcJob.items[k - 1] || null; }
@@ -2139,7 +2139,7 @@ $("#pcAll").addEventListener("click", async () => {
 });
 
 /* ---------- 네이버에 올리기 (1.6.0, 노트북) ----------
-   글이 나오면 붙여 넣기용 사진을 미리 올려 둔다(하루 뒤 지움, [그림과 글 함께 복사]와 같은 /api/img).
+   글이 나오면 붙여 넣기용 사진을 미리 올려 둔다(지우지 않고 계속 보관, [그림과 글 함께 복사]와 같은 /api/img).
    [네이버에 올리기] 한 번 → 그림과 글을 복사하고 네이버 글쓰기 창을 새 탭으로 연다.
    네이버는 다른 프로그램이 글을 올리는 공식 길(글쓰기 API)을 2020년에 닫아서, 붙여넣기와 [발행]은 사장님이 한다.
    제목 칸은 따로라서 [제목 복사]를 한 번 더 누른다. */
