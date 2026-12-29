@@ -191,7 +191,7 @@
   }
 
   function hasAny(st) {
-    return Object.keys(st.grades || {}).some((k) => (st.grades[k] || []).length) || !!st.uniGoal || !!st.uniQuiz || Object.keys(st.uniTodo || {}).length > 0;
+    return Object.keys(st.grades || {}).some((k) => (st.grades[k] || []).length) || !!st.uniGoal || !!st.uniQuiz || !!st.winter || Object.keys(st.uniTodo || {}).length > 0;
   }
 
   function banner() {
@@ -477,6 +477,264 @@
       </section>`;
   }
 
+  // ---------- 겨울방학 계획 ----------
+  // 규칙 숫자는 data.js의 winter에 있다. 계획 만들기는 winterPlan() 한 곳.
+
+  const W = D.winter;
+  const DAY_NAMES = ['일', '월', '화', '수', '목', '금', '토'];
+
+  function hm(min) {
+    const h = Math.floor(min / 60);
+    const m = min % 60;
+    return h && m ? `${h}시간 ${m}분` : h ? `${h}시간` : `${m}분`;
+  }
+
+  function addDay(key, n) {
+    const d = parse(key);
+    d.setDate(d.getDate() + n);
+    return toKey(d);
+  }
+
+  function winterDefaults() {
+    return { start: W.start, end: W.end, hours: W.defaultHours, offDays: [], offDates: [] };
+  }
+
+  // 1) 과목 비중: 기본 + 최고 과목과의 차이 + 목표까지의 차이
+  function winterWeights() {
+    const ga = groupAvgs();
+    const have = GROUPS.filter((x) => ga[x] != null);
+    const w = Object.assign({}, W.base);
+    const why = {};
+    if (!have.length) return { w, why, weak: [], graded: false };
+    const best = Math.min(...have.map((x) => ga[x]));
+    have.forEach((x) => {
+      const step = W.gap.find(([g]) => ga[x] - best >= g - 1e-9);
+      if (step) {
+        w[x] += step[1];
+        why[x] = `최고 과목보다 ${(ga[x] - best).toFixed(1)}등급 낮아서 +${step[1]}`;
+      }
+    });
+    // 약한 순서: 평균이 클수록 약함 (같으면 국·영·수·사·과 순)
+    const weak = have.slice().sort((a, b) => ga[b] - ga[a] || GROUPS.indexOf(a) - GROUPS.indexOf(b));
+    const g = goalCalc();
+    const done = SUSI_SEMS.filter((k) => sumOf(grades()[k] || []).c > 0);
+    const cur = sumOf(allRows(done)).avg;
+    if (g.need != null && cur != null && cur - g.need >= W.goalPush.gap - 1e-9) {
+      weak.slice(0, W.goalPush.count).forEach((x) => {
+        w[x] += W.goalPush.add;
+        why[x] = `${why[x] ? `${why[x]}, ` : ''}목표 ${g.goal.toFixed(1)}까지 올려야 해서 +${W.goalPush.add}`;
+      });
+    }
+    return { w, why, weak, graded: true, ga };
+  }
+
+  // 하루 시간을 비중대로 30분 단위로 나눈다 (남는 칸은 소수점이 큰 과목부터)
+  function splitMinutes(w, minutes) {
+    const units = Math.round(minutes / 30);
+    const total = GROUPS.reduce((a, x) => a + w[x], 0);
+    const q = GROUPS.map((x, i) => ({ x, i, v: (units * w[x]) / total }));
+    q.forEach((o) => { o.n = Math.floor(o.v); });
+    let left = units - q.reduce((a, o) => a + o.n, 0);
+    q.slice().sort((a, b) => (b.v - b.n) - (a.v - a.n) || a.i - b.i).forEach((o) => {
+      if (left > 0) { o.n += 1; left -= 1; }
+    });
+    const out = {};
+    q.forEach((o) => { out[o.x] = o.n * 30; });
+    return out;
+  }
+
+  // 2) 기간 나누기: 앞 = 복습, 가운데 = 예습, 마지막 2주 = 3월 학평 (짧으면 비율로)
+  function phaseOf(i, n) {
+    const mock = n >= W.shortDays ? W.mockDays : Math.max(1, Math.round(n * 0.2));
+    const review = Math.round((n - mock) / 2);
+    if (i < review) return 'review';
+    if (i < n - mock) return 'preview';
+    return 'mock';
+  }
+
+  function subjectTask(phase, x) {
+    if (phase === 'review') return `고1 약한 단원 — ${W.phases.review.how}`;
+    if (phase === 'preview') return `${W.preview[x]} 예습 (학교 편성표 확인)`;
+    return W.phases.mock.how;
+  }
+
+  function winterPlan(set) {
+    const { w, why, weak, graded, ga } = winterWeights();
+    const daily = splitMinutes(w, set.hours * 60);
+    const n = diffDays(set.start, set.end) + 1;
+    const off = (k) => set.offDays.includes(parse(k).getDay()) || set.offDates.includes(k);
+    const weeks = [];
+    for (let i = 0; i < n; i++) {
+      const date = addDay(set.start, i);
+      if (i % 7 === 0) weeks.push({ from: date, to: date, phases: [], days: [] });
+      const wk = weeks[weeks.length - 1];
+      wk.to = date;
+      const phase = phaseOf(i, n);
+      if (!wk.phases.includes(phase)) wk.phases.push(phase);
+      wk.days.push({ date, phase, type: off(date) ? 'off' : 'study' });
+    }
+    weeks.forEach((wk, wi) => {
+      const study = wk.days.filter((d) => d.type === 'study');
+      // 4) 주 1회 '밀린 것 채우기' 반나절 (그 주 마지막 공부 날)
+      if (study.length >= 2) study[study.length - 1].type = 'catchup';
+      // 3) 매주 1번 학종 시간 1시간 (그 주 첫 공부 날)
+      wk.hakjong = wi < W.hakjong.length ? W.hakjong[wi] : W.hakjongMore;
+      const first = wk.days.find((d) => d.type === 'study');
+      if (first) first.hakjong = true;
+      wk.study = study.length;
+      wk.off = wk.days.filter((d) => d.type === 'off').length;
+    });
+    const mockStart = (weeks.flatMap((x) => x.days).find((d) => d.phase === 'mock') || {}).date;
+    const previewStart = (weeks.flatMap((x) => x.days).find((d) => d.phase === 'preview') || {}).date;
+    const mockDays = weeks.flatMap((x) => x.days).filter((d) => d.phase === 'mock').length;
+    // 이번 방학 핵심 3가지
+    const keys = [];
+    if (graded) {
+      const top = weak[0];
+      keys.push(`${top}${/[가-힣]/.test(top) && (top.charCodeAt(top.length - 1) - 0xac00) % 28 ? '이' : '가'} 가장 약해요 (평균 ${ga[top].toFixed(2)}) → 매일 ${hm(daily[top])}`);
+    } else {
+      keys.push('국·영·수 중심으로 매일 고르게 (성적을 넣으면 약한 과목에 시간을 더 줘요)');
+    }
+    const pv = graded ? (weak.find((x) => ['국어', '영어', '수학'].includes(x)) || '수학') : '수학';
+    if (previewStart) keys.push(`고2 ${W.preview[pv]} 예습 시작 (${prettyDate(previewStart)}부터, 학교 편성표 확인)`);
+    if (mockStart) keys.push(`3월 학력평가 대비 ${mockDays >= 14 ? `${Math.round(mockDays / 7)}주` : `${mockDays}일`} (${prettyDate(mockStart)}부터)`);
+    return { set: JSON.parse(JSON.stringify(set)), w, why, daily, weeks, keys, graded, made: today() };
+  }
+
+  function winterSet() {
+    return (state.winter && state.winter.set) || winterDefaults();
+  }
+
+  function dayItems(plan, d) {
+    if (d.type === 'off') return ['쉬는 날'];
+    const out = [];
+    if (d.type === 'catchup') out.push('밀린 것 채우기 (반나절) — 이번 주 못 한 과목부터');
+    else GROUPS.forEach((x) => { if (plan.daily[x]) out.push(`${x} ${hm(plan.daily[x])}: ${subjectTask(d.phase, x)}`); });
+    if (d.hakjong) out.push(`학종 시간 1시간: ${plan.weeks.find((wk) => wk.days.includes(d)).hakjong}`);
+    return out;
+  }
+
+  // 주차 카드·복사용 짧은 한 줄 (자세한 할 일은 이번 주 초점에 한 번만)
+  function dayShort(plan, wk, d) {
+    if (d.type === 'off') return '쉬는 날';
+    let line = d.type === 'catchup' ? '밀린 것 채우기 (반나절)'
+      : GROUPS.filter((x) => plan.daily[x]).map((x) => `${x} ${hm(plan.daily[x])}`).join(' · ');
+    if (d.type !== 'catchup' && wk.phases.length > 1) line = `[${W.phases[d.phase].name}] ${line}`;
+    if (d.hakjong) line += ' + 학종 1시간';
+    return line;
+  }
+
+  function focusLines(phase) {
+    if (phase === 'preview') return `${W.phases.preview.name}: ${GROUPS.map((x) => `${x} ${W.preview[x]}`).join(' · ')} (학교 편성표 확인)`;
+    return `${W.phases[phase].name}: ${W.phases[phase].how}`;
+  }
+
+  function planText(plan) {
+    const lines = [`겨울방학 계획 (${plan.set.start} ~ ${plan.set.end}, 하루 ${plan.set.hours}시간)`, '', '[이번 방학 핵심 3가지]'];
+    plan.keys.forEach((k, i) => lines.push(`${i + 1}. ${k}`));
+    lines.push('', '[하루 과목별 시간]', GROUPS.filter((x) => plan.daily[x]).map((x) => `${x} ${hm(plan.daily[x])}`).join(' · '));
+    plan.weeks.forEach((wk, i) => {
+      lines.push('', `${i + 1}주차 ${prettyDate(wk.from)} ~ ${prettyDate(wk.to)} · ${wk.phases.map((p) => W.phases[p].name).join(' → ')}`);
+      wk.phases.forEach((ph) => lines.push(`  초점 — ${focusLines(ph)}`));
+      lines.push(`  학종 시간: ${wk.hakjong}`);
+      wk.days.forEach((d) => lines.push(`  ${prettyDate(d.date)} ${dayShort(plan, wk, d)}`));
+    });
+    lines.push('', W.hakjongNote, W.foot);
+    return lines.join('\n');
+  }
+
+  function winterForm() {
+    const s = u.wDraft || winterSet();
+    return `
+      <div class="inline-form uni-wform">
+        <div class="uni-wdates">
+          <label>방학 시작<input type="date" data-w="start" value="${s.start}"></label>
+          <label>방학 끝<input type="date" data-w="end" value="${s.end}"></label>
+        </div>
+        <p class="meta">하루 공부 시간</p>
+        <div class="chips">${W.hours.map((h) => `<button class="chip-btn uni-pick${s.hours === h ? ' on' : ''}" data-action="uni-w-hours" data-id="${h}">${h}시간</button>`).join('')}</div>
+        <p class="meta">매주 쉬는 요일</p>
+        <div class="chips">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<button class="chip-btn uni-pick${s.offDays.includes(d) ? ' on' : ''}" data-action="uni-w-offday" data-id="${d}" aria-pressed="${s.offDays.includes(d)}">${DAY_NAMES[d]}</button>`).join('')}</div>
+        <p class="meta">쉬는 날짜 더하기 · ${esc(W.holidayNote)}</p>
+        <div class="uni-woff">
+          <input type="date" data-w="offAdd" value="${u.wOffAdd || ''}" aria-label="쉬는 날짜">
+          <button class="btn" data-action="uni-w-offadd">추가</button>
+        </div>
+        ${s.offDates.length ? `<div class="chips uni-woff-list">${s.offDates.slice().sort().map((k) => `<button class="chip-btn" data-action="uni-w-offdel" data-id="${k}" aria-label="${k} 쉬는 날 빼기">${prettyDate(k)} ✕</button>`).join('')}</div>` : ''}
+        <div class="actions uni-edit-actions">
+          <button class="btn primary" data-action="uni-w-make">계획 짜기</button>
+          ${state.winter && state.winter.plan ? '<button class="btn" data-action="uni-w-cancel">닫기</button>' : ''}
+        </div>
+      </div>`;
+  }
+
+  function weekCard(plan, wk, i) {
+    const max = Math.max(...GROUPS.map((x) => plan.daily[x]), 30);
+    return `
+      <details class="uni-week"${u.wOpen === i ? ' open' : ''} data-week="${i}">
+        <summary>
+          <strong>${i + 1}주차 · ${prettyDate(wk.from)} ~ ${prettyDate(wk.to)}</strong>
+          <span class="meta">${wk.phases.map((p) => W.phases[p].name).join(' → ')} · 공부 ${wk.study}일${wk.off ? ` · 쉬는 날 ${wk.off}일` : ''}</span>
+        </summary>
+        <div class="uni-wbars">${GROUPS.filter((x) => plan.daily[x]).map((x) => `
+          <div class="uni-bar-row"><span>${x}</span><div class="progress thin"><div style="width:${Math.round((plan.daily[x] / max) * 100)}%"></div></div><small>${hm(plan.daily[x])}</small></div>`).join('')}</div>
+        <ul class="uni-wfocus">${wk.phases.map((ph) => `<li>${esc(focusLines(ph))}</li>`).join('')}<li>학종 시간 (1시간): ${esc(wk.hakjong)}</li><li>밀린 것 채우기: 그 주 마지막 공부 날 반나절, 못 한 과목부터</li></ul>
+        <ul class="uni-wdays">${wk.days.map((d) => `<li class="${d.type === 'off' ? 'uni-past' : ''}"><strong>${prettyDate(d.date)}</strong> ${esc(dayShort(plan, wk, d))}</li>`).join('')}</ul>
+      </details>`;
+  }
+
+  function todayBox(plan) {
+    const t = today();
+    const all = plan.weeks.flatMap((x) => x.days);
+    let d = all.find((x) => x.date === t);
+    let title = '오늘 할 일';
+    if (!d && t < plan.set.start) {
+      d = all.find((x) => x.type !== 'off');
+      title = `방학 첫 공부 날 (${d ? prettyDate(d.date) : ''})`;
+    }
+    if (!d) return '<p class="meta">방학 기간이 끝났어요. 새 방학이면 "다시 짜기"로 날짜를 바꿔요.</p>';
+    return `
+      <div class="uni-today">
+        <h3>${title}</h3>
+        <ul>${dayItems(plan, d).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+      </div>`;
+  }
+
+  function winterCard() {
+    if (demo && !state.winter) state.winter = { set: winterDefaults(), plan: null };
+    if (demo && !state.winter.plan) state.winter.plan = winterPlan(state.winter.set);
+    const plan = state.winter && state.winter.plan;
+    const noGrades = overallAvg() == null;
+    let body;
+    if (!plan || u.wEdit) {
+      body = `${noGrades ? '<p class="warn-text">성적을 먼저 넣으면 내게 맞게 짜 줘요. 지금은 기본 계획으로 짜요.</p>' : '<p class="sub">넣은 성적의 국·영·수·사·과 평균과 목표를 보고 과목별 시간을 나눠요.</p>'}${winterForm()}`;
+    } else {
+      body = `
+        ${plan.graded ? '' : '<p class="warn-text">성적을 먼저 넣으면 내게 맞게 짜 줘요. 지금은 기본 계획이에요.</p>'}
+        <div class="uni-rules">
+          <strong>이번 방학 핵심 3가지</strong>
+          <ol>${plan.keys.map((k) => `<li>${esc(k)}</li>`).join('')}</ol>
+        </div>
+        <p class="meta">${prettyDate(plan.set.start)} ~ ${prettyDate(plan.set.end)} · 하루 ${plan.set.hours}시간 · 과목 비중 ${GROUPS.map((x) => `${x} ${plan.w[x]}`).join(' · ')}</p>
+        ${Object.keys(plan.why).length ? `<p class="meta">${GROUPS.filter((x) => plan.why[x]).map((x) => `${x}: ${esc(plan.why[x])}`).join(' / ')}</p>` : ''}
+        ${todayBox(plan)}
+        ${plan.weeks.map((wk, i) => weekCard(plan, wk, i)).join('')}
+        <p class="meta">${esc(W.hakjongNote)}</p>
+        <div class="actions uni-edit-actions">
+          <button class="btn" data-action="uni-w-copy">계획 복사하기</button>
+          <button class="btn" data-action="uni-w-print">인쇄</button>
+          <button class="btn" data-action="uni-w-edit">다시 짜기</button>
+        </div>
+        ${u.wCopy ? `<textarea class="uni-wcopy" readonly aria-label="계획 글">${esc(u.wCopy)}</textarea><p class="meta">복사가 안 돼서 글상자에 담았어요. 길게 눌러 전체 선택 후 복사하세요.</p>` : ''}`;
+    }
+    return `
+      <section class="card" id="uni-winter">
+        <h2>겨울방학 계획</h2>
+        ${body}
+        <p class="meta">${esc(W.foot)}</p>
+      </section>`;
+  }
+
   function todoCard() {
     const done = state.uniTodo || {};
     const list = D.todos.filter((x) => u.filter === '전체' || x.cats.includes(u.filter) || x.cats.includes('공통'));
@@ -505,12 +763,12 @@
       </footer>`;
   }
 
-  const NAV = [['uni-grades', '내 내신'], ['uni-goal', '목표'], ['uni-cal', '일정'], ['uni-routes', '전형 지도'], ['uni-quiz', '전형 찾기'], ['uni-todo', '할 일']];
+  const NAV = [['uni-grades', '내신'], ['uni-goal', '목표'], ['uni-cal', '일정'], ['uni-routes', '전형 지도'], ['uni-quiz', '전형 찾기'], ['uni-winter', '방학'], ['uni-todo', '할 일']];
 
   function render() {
     topBar();
     document.getElementById('uni-nav').innerHTML = NAV.map(([id, label]) => `<button class="chip-btn" data-action="uni-scroll" data-id="${id}">${label}</button>`).join('');
-    document.getElementById('view').innerHTML = banner() + glance() + gradeCard() + goalCard() + calCard() + nineCard() + routeCard() + quizCard() + todoCard() + foot();
+    document.getElementById('view').innerHTML = banner() + glance() + gradeCard() + goalCard() + calCard() + nineCard() + routeCard() + quizCard() + winterCard() + todoCard() + foot();
   }
 
   // ---------- 동작 ----------
@@ -621,6 +879,75 @@
         save();
         break;
       }
+      case 'uni-w-hours':
+        winterDraft().hours = Number(id);
+        break;
+      case 'uni-w-offday': {
+        const s = winterDraft();
+        const d = Number(id);
+        s.offDays = s.offDays.includes(d) ? s.offDays.filter((x) => x !== d) : s.offDays.concat(d);
+        break;
+      }
+      case 'uni-w-offadd': {
+        const s = winterDraft();
+        const k = u.wOffAdd;
+        if (!k) { toast('쉬는 날짜를 먼저 골라 주세요.'); return; }
+        if (k < s.start || k > s.end) { toast('방학 기간 안의 날짜를 골라 주세요.'); return; }
+        if (!s.offDates.includes(k)) s.offDates.push(k);
+        u.wOffAdd = '';
+        break;
+      }
+      case 'uni-w-offdel': {
+        const s = winterDraft();
+        s.offDates = s.offDates.filter((x) => x !== id);
+        break;
+      }
+      case 'uni-w-make': {
+        const s = winterDraft();
+        if (!s.start || !s.end || s.end < s.start) { toast('끝 날짜가 시작보다 뒤여야 해요.'); return; }
+        if (diffDays(s.start, s.end) > 120) { toast('방학은 120일 안으로 넣어 주세요.'); return; }
+        s.offDates = s.offDates.filter((k) => k >= s.start && k <= s.end);
+        state.winter = { set: s, plan: winterPlan(s) };
+        u.wEdit = false;
+        u.wDraft = null;
+        u.wCopy = '';
+        u.wOpen = null;
+        save();
+        toast(demo ? '예시 모드라 저장되지 않아요.' : '겨울방학 계획을 짰어요.');
+        rerender();
+        document.getElementById('uni-winter').scrollIntoView({ block: 'start', behavior: 'smooth' });
+        return;
+      }
+      case 'uni-w-edit':
+        u.wEdit = true;
+        u.wDraft = JSON.parse(JSON.stringify(winterSet()));
+        u.wCopy = '';
+        break;
+      case 'uni-w-cancel':
+        u.wEdit = false;
+        u.wDraft = null;
+        break;
+      case 'uni-w-copy': {
+        const text = planText(state.winter.plan);
+        const fail = () => { u.wCopy = text; rerender(); };
+        if (navigator.clipboard && window.isSecureContext) {
+          navigator.clipboard.writeText(text).then(() => toast('계획을 복사했어요. 메모·카톡에 붙여 넣으세요.'), fail);
+        } else fail();
+        return;
+      }
+      case 'uni-w-print': {
+        // 인쇄할 때는 모든 주를 펼쳐서 찍고, 끝나면 원래대로
+        const keep = u.wOpen;
+        document.querySelectorAll('details.uni-week').forEach((d) => { d.open = true; });
+        document.body.classList.add('printing-winter');
+        window.print();
+        setTimeout(() => {
+          document.body.classList.remove('printing-winter');
+          u.wOpen = keep;
+          rerender();
+        }, 500);
+        return;
+      }
       case 'uni-demo-on':
         demo = demoState();
         state = demo;
@@ -646,6 +973,11 @@
   // 성적 입력 칸: 바뀔 때마다 임시본에 적어 둔다 (저장을 눌러야 기록된다)
   function onField(e) {
     const el = e.target;
+    if (el.dataset && el.dataset.w) {
+      if (el.dataset.w === 'offAdd') u.wOffAdd = el.value;
+      else if (el.value) winterDraft()[el.dataset.w] = el.value;
+      return;
+    }
     if (!el.dataset || !el.dataset.uni || !u.draft) return;
     const [i, field] = el.dataset.uni.split(':');
     const r = u.draft[Number(i)];
@@ -661,6 +993,10 @@
   document.addEventListener('toggle', (e) => {
     const el = e.target;
     if (el.classList && el.classList.contains('uni-nine')) u.nineOpen = el.open;
+    if (el.classList && el.classList.contains('uni-week')) {
+      if (el.open) u.wOpen = Number(el.dataset.week);
+      else if (u.wOpen === Number(el.dataset.week)) u.wOpen = null;
+    }
     if (!el.classList || !el.classList.contains('uni-route')) return;
     if (el.open) {
       u.openRoute = el.dataset.route;
@@ -670,8 +1006,13 @@
     }
   }, true);
 
+  function winterDraft() {
+    if (!u.wDraft) u.wDraft = JSON.parse(JSON.stringify(winterSet()));
+    return u.wDraft;
+  }
+
   function resetUi() {
-    Object.assign(u, { sem: '1-1', editing: false, draft: null, openRoute: null, quizStep: null, quizAns: null, filter: '전체' });
+    Object.assign(u, { wEdit: false, wDraft: null, wCopy: '', wOpen: null, wOffAdd: '',  sem: '1-1', editing: false, draft: null, openRoute: null, quizStep: null, quizAns: null, filter: '전체' });
   }
 
   document.addEventListener('click', (e) => {
@@ -690,7 +1031,7 @@
     }
   });
 
-  window.uni = { render, _calc: { sumOf, goalCalc, nineOf, scoreQuiz, groupOf }, isDemo: () => !!demo, getState: () => state };
+  window.uni = { render, _calc: { sumOf, goalCalc, nineOf, scoreQuiz, groupOf, winterWeights, splitMinutes, winterPlan, phaseOf }, isDemo: () => !!demo, getState: () => state };
   render();
 
   // 오프라인에서도 열리게. 실패해도 앱은 그대로 돈다 (미리보기 등)

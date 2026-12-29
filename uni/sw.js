@@ -1,7 +1,7 @@
 // 진학 길잡이: 오프라인에서도 열리도록 앱 파일을 캐시한다 (네트워크 우선)
 // 같은 주소의 공부 루틴(study-routine-*)과 캐시 이름이 겹치지 않게 'uni-'로 시작한다
 // 앱 파일을 고치면 버전을 하나 올린다
-const CACHE = 'uni-v1';
+const CACHE = 'uni-v2';
 const FILES = ['./', 'index.html', 'style.css', 'data.js', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
