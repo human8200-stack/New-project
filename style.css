@@ -460,6 +460,46 @@ details.subject-syl[open] > summary { margin-bottom: 8px; }
 .timer-buttons .btn { flex: 1 1 90px; background: color-mix(in srgb, var(--btn-text) 15%, transparent); color: inherit; }
 .timer-buttons .btn.primary { background: var(--hl); color: var(--hl-text); }
 
+/* 졸음 알림 */
+.timer-drowsy { margin-top: 8px; font-size: 13px; }
+.timer-drowsy:empty { display: none; }
+.timer-drowsy .drowsy-btn { background: color-mix(in srgb, var(--btn-text) 15%, transparent); color: inherit; }
+.drowsy-status { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
+.drowsy-status span { flex: 1; min-width: 0; }
+.timer-drowsy .linklike { color: inherit; opacity: 0.85; }
+.drowsy-note { margin-top: 4px; opacity: 0.8; font-size: 12px; }
+.drowsy-ask { display: flex; flex-direction: column; gap: 6px; }
+.drowsy-ask .meta { color: inherit; opacity: 0.75; margin: 0; }
+.drowsy-q { margin: 0; font-weight: 600; }
+.drowsy-cam {
+  position: fixed;
+  right: 12px;
+  top: calc(64px + env(safe-area-inset-top, 0px));
+  z-index: 27;
+  width: 84px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #000;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+}
+.drowsy-cam[hidden] { display: none; }
+.drowsy-cam video { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; transform: scaleX(-1); }
+.drowsy-cam-tag { display: block; font-size: 9px; text-align: center; color: #fff; background: rgba(0, 0, 0, 0.6); padding: 2px 0; }
+.drowsy-alarm {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(15, 18, 26, 0.72);
+}
+.drowsy-alarm-card { background: var(--card); color: var(--text); border-radius: 22px; padding: 26px 22px; max-width: 360px; width: 100%; text-align: center; }
+.drowsy-alarm-face { font-size: 48px; }
+.drowsy-alarm-card h2 { margin: 6px 0; }
+.drowsy-alarm-card p { margin: 0 0 16px; color: var(--muted, inherit); }
+
 /* ---------- 팝업 · 알림 ---------- */
 
 .popup-back { position: fixed; inset: 0; background: rgba(15, 18, 26, 0.45); z-index: 40; }

@@ -66,7 +66,7 @@ function freshState() {
 }
 
 // sw.js의 CACHE 이름과 같이 올린다. 설정 맨 아래에 보여서 휴대폰이 새 버전인지 알 수 있다
-const APP_VERSION = 'v54';
+const APP_VERSION = 'v55';
 
 let state;
 const ui = { revealed: null, tab: 'today', openForm: null, openBook: null, openSubject: null, setup: false, planView: 'exam', popup: false };
@@ -389,6 +389,7 @@ function recordSession(data) {
     wrong: data.wrong,
     note: data.note || '',
   };
+  if (data.drowsy) session.drowsy = data.drowsy; // 졸음 알림이 잡은 졸았던 분 (공부 시간에서 이미 뺌)
   state.sessions.push(session);
   const out = applySession(state, session);
   if (session.materialId) nextPassIfDone(materialById(session.materialId));
@@ -422,9 +423,9 @@ function nextPassIfDone(m) {
 }
 
 // 할 공부 하나를 끝냈을 때. 교과서·암기·지문은 복습 카드도 자동으로 만든다
-function completeTask(task, { amount, minutes, wrong = null, nextRange = '', advance: advanceStage = true, auto = false, assumed = false, date }) {
+function completeTask(task, { amount, minutes, wrong = null, nextRange = '', advance: advanceStage = true, auto = false, assumed = false, date, drowsy = 0 }) {
   if (task.type === 'project') {
-    recordSession({ type: 'project', subjectId: task.subjectId, minutes, amount: 0, taskId: task.id });
+    recordSession({ type: 'project', subjectId: task.subjectId, minutes, amount: 0, taskId: task.id, drowsy });
     task.actual = { amount: null, minutes };
     task.status = 'done';
     const p = state.projects.find((x) => x.id === task.projectId);
@@ -449,6 +450,7 @@ function completeTask(task, { amount, minutes, wrong = null, nextRange = '', adv
     date,
     addReview: !!m && ['교과서', '암기', '지문'].includes(m.kind) && amount > 0,
     reviewText: m ? `${m.name} ${what}` : '',
+    drowsy,
   });
   task.actual = { amount, minutes };
   task.status = amount >= task.amount ? 'done' : amount > 0 ? 'partial' : 'skipped';
@@ -585,9 +587,14 @@ function taskRow(task, index, isFirst) {
 // ---------- 공부 타이머 ----------
 // 할 공부의 "시작"을 누르면 시간을 잰다. 끝내면 잰 시간으로 기록하고 진도를 올린다.
 
+// 졸음 알림이 잡은 졸았던 시간은 공부 시간에서 뺀다
 function timerElapsedMin() {
   if (!state.timer) return 0;
-  return Math.max(1, Math.round((Date.now() - state.timer.startedAt) / 60000));
+  return Math.max(1, Math.round((Date.now() - state.timer.startedAt - (state.timer.drowsyMs || 0)) / 60000));
+}
+
+function timerDrowsyMin() {
+  return state.timer ? Math.round((state.timer.drowsyMs || 0) / 60000) : 0;
 }
 
 function clockText(ms) {
@@ -618,7 +625,7 @@ function renderTimerBar() {
     const { what } = taskLines(task);
     bar.innerHTML = `
       <div class="timer-ask">
-        <div><strong>${esc(task.title)}</strong> · ${timerElapsedMin()}분 했어요</div>
+        <div><strong>${esc(task.title)}</strong> · ${timerElapsedMin()}분 했어요${timerDrowsyMin() ? ` <span class="meta">(졸음 ${timerDrowsyMin()}분 뺐어요)</span>` : ''}</div>
         <div class="meta">계획: ${esc(what)} — 다 했어요?</div>
         <div class="timer-buttons">
           <button class="btn primary" data-action="timer-done">다 했어요</button>
@@ -634,7 +641,8 @@ function renderTimerBar() {
       <span class="timer-title">${esc(task.title)}</span>
       <span class="timer-clock" id="timer-clock">${clockText(Date.now() - state.timer.startedAt)}</span>
       <button class="btn small primary" data-action="timer-stop">끝</button>
-    </div>`;
+    </div>
+    ${window.drowsy ? `<div class="timer-drowsy">${window.drowsy.barHtml()}</div>` : ''}`;
 }
 
 setInterval(() => {
@@ -682,7 +690,8 @@ function weekStats(endKey) {
   }
   const bySubject = {};
   ss.forEach((x) => { if (x.subjectId) bySubject[x.subjectId] = (bySubject[x.subjectId] || 0) + (x.minutes || 0); });
-  return { minutes, acc: solved ? (solved - wrong) / solved : null, rate: planned ? done / planned : null, bySubject, days: new Set(ss.map((x) => x.date)).size };
+  const drowsy = ss.reduce((a, x) => a + (x.drowsy || 0), 0);
+  return { drowsy, minutes, acc: solved ? (solved - wrong) / solved : null, rate: planned ? done / planned : null, bySubject, days: new Set(ss.map((x) => x.date)).size };
 }
 
 const BADGES = [
@@ -726,10 +735,24 @@ function weeklyReport() {
         <div><span>공부한 날</span><strong>${now.days}일</strong></div>
       </div>
       ${subjectRows ? `<h3>과목별 공부 시간</h3><ul class="report-subjects">${subjectRows}</ul>` : ''}
+      ${drowsyHistory(now)}
       <h3>배지</h3>
       <div class="badges">${BADGES.map(([id, name]) => `<span class="badge-item${earnedBadges().some(([b]) => b === id) ? ' on' : ''}">${esc(name)}</span>`).join('')}</div>
       ${checkinHistory()}
     </section>`;
+}
+
+// 졸음 알림이 잡은 졸음 (최근 7일). 공부 시간에서 이미 빠져 있다
+function drowsyHistory(now) {
+  if (!now.drowsy) return '';
+  const from = addDays(today(), -6);
+  const rows = state.sessions.filter((x) => x.drowsy && x.date >= from).slice(-6).reverse().map((x) => {
+    const s = subjectById(x.subjectId);
+    return `<li>${prettyDate(x.date)} · ${esc(s ? s.name : '공부')} · 졸음 ${x.drowsy}분</li>`;
+  }).join('');
+  return `
+      <h3>😴 졸음 <span class="meta">${hm(now.drowsy)} (공부 시간에서 뺐어요)</span></h3>
+      <ul class="report drowsy-report">${rows}</ul>`;
 }
 
 // ---------- 저녁 체크인: 과외 선생님처럼 매일 묻기 ----------
@@ -2890,6 +2913,7 @@ function renderSettings() {
     ${syncCard()}
     ${pushCard()}
     ${aiKeyCard()}
+    ${window.drowsy ? window.drowsy.settingsCard() : ''}
     <section class="card">
       <h2>백업</h2>
       <div class="row">
@@ -3274,6 +3298,10 @@ document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-action]');
   if (!el || el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA') return;
   const { action, id } = el.dataset;
+  if (action.startsWith('drowsy-') && window.drowsy) {
+    await window.drowsy.action(action, el);
+    return;
+  }
   let changed = true;
   // 팝업은 직접 눌러야 "오늘 봤음". 그냥 떴다가 앱이 다시 열리면 다음에 또 보여 준다
   if (el.closest('#popup')) markShown(el.closest('.ai-ask') || action.startsWith('ai-ask') ? AI_ASK_KEY : POPUP_KEY);
@@ -3401,6 +3429,7 @@ document.addEventListener('click', async (e) => {
       const task = findTask(id);
       if (!task) return;
       if (state.timer && state.timer.taskId !== id && !confirm('다른 공부 타이머가 돌고 있어요. 그건 멈추고 이걸 시작할까요?')) return;
+      if (state.timer && window.drowsy) window.drowsy.finish();
       state.timer = { taskId: id, date: today(), startedAt: Date.now() };
       ui.timerAsk = false;
       toast('시작! 끝나면 아래 "끝"을 눌러 주세요.');
@@ -3417,6 +3446,7 @@ document.addEventListener('click', async (e) => {
     case 'timer-done':
     case 'timer-part': {
       const task = timerTask();
+      const drowsy = window.drowsy ? window.drowsy.finish() : timerDrowsyMin(); // 졸던 중이면 여기서 마무리
       const minutes = timerElapsedMin();
       if (!task) {
         state.timer = null;
@@ -3428,12 +3458,13 @@ document.addEventListener('click', async (e) => {
         ui.openForm = task.id;
         ui.tab = 'today';
         task.minutesHint = minutes;
+        task.drowsyHint = drowsy;
         toast(`${minutes}분 했어요. 실제로 한 양만 넣어 주세요.`);
         break;
       }
       state.timer = null;
-      const msg = completeTask(task, { amount: task.amount, minutes, advance: true });
-      toast(`${minutes}분 공부했어요. ${msg}`);
+      const msg = completeTask(task, { amount: task.amount, minutes, advance: true, drowsy });
+      toast(`${minutes}분 공부했어요.${drowsy ? ` (졸음 ${drowsy}분 뺐어요)` : ''} ${msg}`);
       break;
     }
     case 'show-checkin':
@@ -3843,7 +3874,9 @@ document.addEventListener('submit', async (e) => {
       wrong: wrongRaw === null || wrongRaw === '' ? null : num(wrongRaw),
       nextRange: (f.get('nextRange') || '').trim(),
       advance: !!f.get('advance'),
+      drowsy: task.drowsyHint || 0,
     });
+    delete task.drowsyHint;
     ui.openForm = null;
   } else if (kind === 'replan') {
     replan(num(f.get('minutes'), 60), state.plans[t].condition || '보통');
@@ -4039,6 +4072,7 @@ document.addEventListener('submit', async (e) => {
   }
   markReady();
   await render();
+  if (window.drowsy) window.drowsy.resume();
   initAi();
   if (!window.DEMO_STATE && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     // 새 버전이 자리 잡으면 한 번 새로 연다. 처음 설치할 때는 새로 열지 않는다
