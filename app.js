@@ -3220,6 +3220,10 @@ async function render() {
   if (!state) return; // 아직 불러오는 중
   if (ensurePlan()) await save({ touch: false });
   if (!VIEWS[ui.tab]) ui.tab = 'today';
+  // "일부만 했어요"로 연 기록 칸을 저장하지 않고 닫으면, 타이머에서 넘겨받은 졸음 분도 버린다
+  Object.values(state.plans).forEach((p) => (p.tasks || []).forEach((x) => {
+    if (x.drowsyHint && ui.openForm !== x.id) delete x.drowsyHint;
+  }));
   document.getElementById('view').innerHTML = VIEWS[ui.tab]();
   const popup = popupHtml();
   document.getElementById('popup').innerHTML = popup;
