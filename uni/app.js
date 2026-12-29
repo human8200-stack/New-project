@@ -263,16 +263,16 @@
             <input list="uni-names" data-uni="${i}:name" value="${esc(r.name || '')}" placeholder="과목명 (고르거나 쓰기)" aria-label="과목명">
             <div class="uni-subj-sel">
               <select data-uni="${i}:credit" aria-label="학점">${opts([1, 2, 3, 4].map((x) => [x, `${x}학점`]), r.credit)}</select>
-              <select data-uni="${i}:grade" aria-label="등급">${opts([[1, '1등급'], [2, '2등급'], [3, '3등급'], [4, '4등급'], [5, '5등급'], ['', '등급 없음']], r.grade == null ? '' : r.grade)}</select>
+              <select data-uni="${i}:grade" aria-label="등급">${opts([[1, '1등급'], [2, '2등급'], [3, '3등급'], [4, '4등급'], [5, '5등급'], ['', '없음']], r.grade == null ? '' : r.grade)}</select>
               <select data-uni="${i}:ach" aria-label="성취도">${opts([['', '성취도'], ['A', 'A'], ['B', 'B'], ['C', 'C'], ['D', 'D'], ['E', 'E']], r.ach || '')}</select>
-              <button class="btn bad uni-del" data-action="uni-row-del" data-id="${i}" aria-label="이 과목 지우기">지우기</button>
+              <button class="btn bad uni-del" data-action="uni-row-del" data-id="${i}" aria-label="이 과목 지우기">✕</button>
             </div>
           </div>`).join('') || '<p class="empty">아직 과목이 없어요. 아래 버튼으로 넣어 주세요.</p>'}
         <div class="actions uni-edit-actions">
           <button class="btn" data-action="uni-row-add">+ 과목 추가</button>
           ${u.sem.startsWith('1-') ? '<button class="btn" data-action="uni-basics">고1 기본 과목 불러오기</button>' : ''}
         </div>
-        <p class="meta">체육·예술·과학탐구실험·교양처럼 성취도만 나오는 과목은 "등급 없음"으로 두면 평균에서 빠져요.</p>
+        <p class="meta">체육·예술·과학탐구실험·교양처럼 성취도만 나오는 과목은 등급을 "없음"으로 두면 평균에서 빠져요.</p>
         <div class="actions uni-edit-actions">
           <button class="btn primary" data-action="uni-save">저장</button>
           <button class="btn" data-action="uni-cancel">닫기</button>

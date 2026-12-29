@@ -176,8 +176,9 @@ main { overflow-x: clip; }
 .uni-pick { min-width: 44px; padding: 7px 10px; text-align: center; }
 .uni-subj { border-top: 1px solid var(--line); padding: 10px 0; display: grid; gap: 6px; }
 .uni-subj:first-of-type { border-top: 0; }
-.uni-subj-sel { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 6px; }
-.uni-subj-sel select { padding: 10px 6px; min-height: 44px; font-size: 15px; }
+.uni-subj-sel { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr) 44px; gap: 6px; }
+.uni-subj-sel select { padding: 10px 4px; min-height: 44px; font-size: 15px; min-width: 0; }
+.uni-subj-sel .uni-del { padding: 0; min-width: 44px; }
 .uni-del { padding: 6px 10px; }
 .uni-edit-actions { margin: 10px 0; }
 .uni-big { font-size: 16px; margin: 12px 0 6px; }
