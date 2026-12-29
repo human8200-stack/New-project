@@ -799,3 +799,68 @@ img { max-width: 100%; height: auto; }
 .bp-steps li.now { color: var(--text); }
 
 .ai-ask-later-note { margin: 10px 0 0; text-align: center; }
+
+/* ---------- 진학 탭 ---------- */
+.uni-head { margin: 4px 2px 10px; }
+.uni-note { margin: -8px 2px 14px; font-size: 12px; color: var(--muted); }
+.uni-num { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 4px 0 10px; }
+.uni-num strong { font-size: 40px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.uni-stat { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 12px; }
+.uni-stat div { background: var(--bg); border-radius: 12px; padding: 8px 4px; text-align: center; display: flex; flex-direction: column; }
+.uni-stat span { font-size: 12px; color: var(--muted); font-weight: 600; }
+.uni-stat strong { font-size: 16px; font-variant-numeric: tabular-nums; }
+.uni-sems { margin-bottom: 12px; }
+.uni-sems .chip-btn, .uni-pick { min-height: 44px; }
+.uni-pick { min-width: 44px; padding: 7px 10px; text-align: center; }
+.uni-subj { border-top: 1px solid var(--line); padding: 10px 0; display: grid; gap: 6px; }
+.uni-subj:first-of-type { border-top: 0; }
+.uni-subj-sel { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 6px; }
+.uni-subj-sel select { padding: 10px 6px; min-height: 44px; font-size: 15px; }
+.uni-del { padding: 6px 10px; }
+.uni-edit-actions { margin: 10px 0; }
+.uni-big { font-size: 16px; margin: 12px 0 6px; }
+.uni-big strong { background: linear-gradient(transparent 58%, var(--hl-mark) 58%); font-size: 20px; }
+.uni-cal .item { padding: 8px 0; align-items: center; flex-wrap: nowrap; }
+.uni-cal .item > div:first-child { flex: 1 1 auto; }
+.uni-past { opacity: 0.5; }
+.uni-scale { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 10px; }
+.uni-scale span { font-size: 12px; background: var(--bg); border-radius: 8px; padding: 2px 8px; font-variant-numeric: tabular-nums; }
+.uni-rules { background: var(--accent-soft); border-radius: 14px; padding: 12px 14px; margin: 8px 0 12px; font-size: 14px; }
+.uni-rules ul { margin: 6px 0; padding-left: 18px; display: grid; gap: 4px; }
+.uni-rules summary { color: var(--accent); font-weight: 600; font-size: 13px; }
+.uni-share { margin-bottom: 10px; }
+.uni-key i { display: inline-block; width: 12px; height: 6px; border-radius: 3px; margin: 0 3px 1px 6px; background: var(--accent); }
+.uni-key i.metro, .uni-share .metro > div { background: var(--hl); }
+.uni-share .metro { margin-top: 3px; }
+.uni-bar-row { display: grid; grid-template-columns: 34px 1fr 44px; gap: 8px; align-items: center; padding: 4px 0; font-size: 13px; }
+.uni-bar-row .progress.thin { margin: 0; }
+.uni-bar-row small { font-size: 11px; color: var(--muted); text-align: right; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.uni-legend { margin: 8px 0 4px; }
+.uni-route { border-top: 1px solid var(--line); padding: 4px 0; }
+.uni-route > summary { list-style: none; display: flex; flex-direction: column; gap: 6px; padding: 10px 0; min-height: 44px; }
+.uni-route > summary::-webkit-details-marker { display: none; }
+.uni-route > summary strong::after { content: " ›"; color: var(--muted); }
+.uni-route[open] > summary strong::after { content: " ⌄"; }
+.uni-route p { margin: 6px 0; font-size: 14.5px; }
+.uni-route .btn { margin: 6px 0 10px; }
+.uni-icons { display: flex; flex-wrap: wrap; gap: 4px; }
+.uni-ic { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--bg); color: var(--muted); }
+.uni-ic.half { background: var(--accent-soft); color: var(--accent); }
+.uni-ic.on { background: var(--btn); color: var(--btn-text); }
+.uni-prep { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 4px; font-size: 14.5px; }
+.uni-q h3 { font-size: 17px; margin: 12px 0 10px; }
+.uni-q-opts { display: grid; gap: 8px; margin-bottom: 10px; }
+.uni-q-opts .btn { width: 100%; }
+.uni-q .actions { margin-top: 10px; }
+.uni-rank { padding-left: 22px; margin: 4px 0 8px; display: grid; gap: 6px; }
+.uni-rank li strong { display: block; font-size: 16px; }
+.uni-check { padding-left: 18px; margin: 4px 0 8px; font-size: 14.5px; }
+.uni-result h3 { margin-top: 8px; }
+.uni-todo .item { flex-wrap: nowrap; align-items: flex-start; justify-content: flex-start; }
+.uni-todo .item > div { flex: 1 1 auto; min-width: 0; }
+.uni-todo .todo-check { flex: 0 0 44px; width: 44px; height: 44px; margin: -7px 0 -7px -7px; border-width: 7px; border-color: var(--card); box-shadow: inset 0 0 0 2px var(--line); }
+.uni-todo .todo-check.on { background: var(--btn); box-shadow: none; border-color: var(--card); }
+.uni-todo-note { margin: 10px 0 0; }
+.uni-foot { font-size: 12px; color: var(--muted); padding: 4px 4px 12px; }
+.uni-foot ul { padding-left: 18px; margin: 4px 0 8px; }
+.uni-foot a { color: var(--accent); }

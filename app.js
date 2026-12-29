@@ -66,7 +66,7 @@ function freshState() {
 }
 
 // sw.js의 CACHE 이름과 같이 올린다. 설정 맨 아래에 보여서 휴대폰이 새 버전인지 알 수 있다
-const APP_VERSION = 'v55';
+const APP_VERSION = 'v56';
 
 let state;
 const ui = { revealed: null, tab: 'today', openForm: null, openBook: null, openSubject: null, setup: false, planView: 'exam', popup: false };
@@ -3206,6 +3206,7 @@ function loginSyncCard(c) {
 const VIEWS = {
   today: renderToday, plan: renderPlanTab, review: renderReviewTab,
   projects: renderProjects, analysis: renderAnalysis, settings: renderSettings,
+  uni: () => (window.uni ? window.uni.render() : ''), // 진학 탭 (uni.js)
 };
 const MORE_TABS = [];
 
@@ -3304,6 +3305,10 @@ document.addEventListener('click', async (e) => {
   const { action, id } = el.dataset;
   if (action.startsWith('drowsy-') && window.drowsy) {
     await window.drowsy.action(action, el);
+    return;
+  }
+  if (action.startsWith('uni-') && window.uni) {
+    await window.uni.action(action, el);
     return;
   }
   let changed = true;
