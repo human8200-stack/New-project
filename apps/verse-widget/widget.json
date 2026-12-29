@@ -1,1 +1,26 @@
-{"skill": "f578aba9.f4c14b25", "harness": "1.1", "name": "오늘의 말씀", "prompt": "매일 성경 말씀을 영어와 함께 휴대폰 화면(잠금화면 포함)에 띄워 주는 위젯. 동기부여·위로·용기·힘내기 메시지. 여러 명이 각자 Claude 앱으로 같이 씀.", "look": {"level": 1, "style": "Index tab", "idea": "오늘 힘이 되는 성경 말씀 한 구절", "hero": "한글 말씀 구절, 그 아래 출처와 영어 한 줄", "archetype": "headline", "palette": "white card with dark ink, one deep theme color on the tab; near black ground with light ink in dark mode", "type": "default, verse semibold"}, "hosts": [], "location": false, "settings": [], "connector": null, "updates": [{"kind": "clock", "origin": "inferred", "every": 1440}]}
+{
+ "skill": "f578aba9.5d4372ce",
+ "harness": "1.1",
+ "name": "오늘의 말씀",
+ "prompt": "매일 성경 말씀을 영어와 함께 휴대폰 화면(잠금화면 포함)에 띄워 주는 위젯. 동기부여·위로·용기·힘내기 메시지. 여러 명이 각자 Claude 앱으로 같이 씀.",
+ "look": {
+  "level": 1,
+  "style": "Index tab",
+  "idea": "오늘 힘이 되는 성경 말씀 한 구절",
+  "hero": "한글 말씀 구절, 그 아래 출처와 영어 한 줄",
+  "archetype": "headline",
+  "palette": "white card with dark ink, one deep theme color on the tab; near black ground with light ink in dark mode",
+  "type": "default, verse semibold"
+ },
+ "hosts": [],
+ "location": false,
+ "settings": [],
+ "connector": null,
+ "updates": [
+  {
+   "kind": "clock",
+   "origin": "inferred",
+   "every": 1440
+  }
+ ]
+}
