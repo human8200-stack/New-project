@@ -51,6 +51,7 @@
       uniGoal: 1.8,
       uniQuiz: null,
       uniTodo: { 't-grade': true },
+      target: { key: 'yonsei-soc' },
     };
   }
 
@@ -191,7 +192,7 @@
   }
 
   function hasAny(st) {
-    return Object.keys(st.grades || {}).some((k) => (st.grades[k] || []).length) || !!st.uniGoal || !!st.uniQuiz || !!st.winter || Object.keys(st.uniTodo || {}).length > 0;
+    return Object.keys(st.grades || {}).some((k) => (st.grades[k] || []).length) || !!st.uniGoal || !!st.uniQuiz || !!st.winter || !!st.target || Object.keys(st.uniTodo || {}).length > 0;
   }
 
   function banner() {
@@ -295,6 +296,161 @@
         <div class="chips">${GOALS.map((x) => `<button class="chip-btn uni-pick${Number(state.uniGoal) === x ? ' on' : ''}" data-action="uni-goal" data-id="${x}">${x.toFixed(1)}</button>`).join('')}</div>
         ${msg}
         <p class="meta">3학년 2학기는 대개 수시에 안 들어가서, 3-1까지 5학기로 계산해요. 남은 학기 학점은 지금까지 학기 평균 학점으로 잡아요.</p>
+      </section>`;
+  }
+
+  // ---------- 목표 대학 ----------
+  // 자료는 data.js의 targets. 대학별 점수 계산은 score가 있는 목표만 (지금은 연세대 사회학과).
+
+  function targetOf() {
+    const t = state.target;
+    if (!t) return null;
+    if (t.key === 'custom') return t;
+    return D.targets.find((x) => x.key === t.key) || null;
+  }
+
+  // 예전 9등급 평균 → 5등급 대략 (회사 추정). nineOf의 반대 방향: 각 등급 구간의 가운데를 선으로 잇는다
+  function fiveOf(avg9) {
+    const mids = (cum) => cum.map((x, i) => ((i ? cum[i - 1] : 0) + x) / 2);
+    const m9 = mids(D.grade9Cum);
+    const m5 = mids(D.grade5Cum);
+    const a = Math.min(9, Math.max(1, avg9));
+    const i = Math.min(7, Math.floor(a - 1));
+    const p = m9[i] + (m9[i + 1] - m9[i]) * (a - 1 - i);
+    let v;
+    if (p <= m5[0]) v = 1;
+    else if (p >= m5[4]) v = 5;
+    else {
+      const j = m5.findIndex((x, k) => p >= x && p <= m5[k + 1]);
+      v = j + 1 + (p - m5[j]) / (m5[j + 1] - m5[j]);
+    }
+    const lo = Math.max(1, v - 0.05).toFixed(1);
+    const hi = Math.min(5, v + 0.05).toFixed(1);
+    return { v, p, text: lo === hi ? `약 ${lo}` : `약 ${lo}~${hi}` };
+  }
+
+  // 대학식 교과 점수 (100점 만점). 3-1까지, 등급 있는 과목만. 성취도가 비면 계산 못 함
+  function targetScore(tg) {
+    const sc = tg.score;
+    const done = SUSI_SEMS.filter((k) => sumOf(grades()[k] || []).c > 0);
+    const rows = allRows(done);
+    const graded = rows.filter(hasGrade);
+    const missingAch = graded.filter((r) => !sc.ach[r.ach]).length;
+    const eCount = rows.filter((r) => !hasGrade(r) && r.ach === 'E').length;
+    if (!graded.length) return { none: true, eCount };
+    if (missingAch) return { missingAch, eCount };
+    let s = 0;
+    let c = 0;
+    graded.forEach((r) => {
+      s += (sc.grade[Number(r.grade)] + sc.ach[r.ach]) * Number(r.credit);
+      c += Number(r.credit);
+    });
+    const left = SUSI_SEMS.length - done.length;
+    const remC = left ? (c / done.length) * left : 0;
+    const need = (T) => (remC ? (T * (c + remC) - s) / remC : null);
+    return { s, c, avg: s / c, left, remC, need, eCount };
+  }
+
+  // 남은 학기 필요 점수를 쉬운 말로
+  function needWords(tg, n) {
+    const sc = tg.score;
+    const ga = sc.grade[1] + sc.ach.A; // 1등급·A
+    const gb = sc.grade[2] + sc.ach.A; // 2등급·A
+    // 성취도 전부 A라고 보고 등급점수를 등급으로 되돌린다
+    const g = n - sc.ach.A;
+    const pts = [1, 2, 3, 4, 5].map((k) => sc.grade[k]);
+    let grade = 1;
+    if (g < pts[0]) {
+      const k = pts.findIndex((x, i) => g <= x && g >= pts[i + 1]);
+      grade = k < 0 ? 5 : k + 1 + (pts[k] - g) / (pts[k] - pts[k + 1]);
+    }
+    const mix = n > gb
+      ? `남은 과목 10개 중 ${Math.ceil(((n - gb) / (ga - gb)) * 10)}개 이상 1등급·A, 나머지 2등급·A`
+      : '남은 과목 대부분 2등급·A 이상';
+    return `${mix} · 남은 학기 평균 약 ${grade.toFixed(1)}등급, 성취도 전부 A`;
+  }
+
+  function targetPicker() {
+    const t = state.target;
+    const d = u.tDraft || (t && t.key === 'custom' ? t : { univ: '', major: '', goal5: '' });
+    return `
+      <div class="chips">
+        ${D.targets.map((x) => `<button class="chip-btn${t && t.key === x.key ? ' on' : ''}" data-action="uni-target" data-id="${x.key}">${esc(x.name)}</button>`).join('')}
+        <button class="chip-btn${(t && t.key === 'custom') || u.tCustom ? ' on' : ''}" data-action="uni-target" data-id="custom">직접 넣기</button>
+        ${t ? '<button class="chip-btn" data-action="uni-target" data-id="">안 고름</button>' : ''}
+      </div>
+      ${u.tCustom ? `
+        <div class="inline-form uni-tform">
+          <div class="uni-wdates">
+            <label>대학<input data-t="univ" value="${esc(d.univ || '')}" placeholder="예: ○○대"></label>
+            <label>학과<input data-t="major" value="${esc(d.major || '')}" placeholder="예: ○○학과"></label>
+          </div>
+          <label>목표 내신 평균 (5등급)<input type="number" inputmode="decimal" step="0.1" min="1" max="5" data-t="goal5" value="${esc(d.goal5 || '')}" placeholder="예: 1.5"></label>
+          <p class="meta">넣은 평균은 위 '목표 계산'에 바로 연결돼요. 대학별 점수 계산은 아직 연세대 사회학과만 돼요.</p>
+          <div class="actions uni-edit-actions">
+            <button class="btn primary" data-action="uni-target-save">저장</button>
+            <button class="btn" data-action="uni-target-cancel">닫기</button>
+          </div>
+        </div>` : ''}`;
+  }
+
+  function targetBody(tg) {
+    if (tg.key === 'custom') {
+      return `<p class="uni-big">${esc(tg.univ)} ${esc(tg.major)} · 목표 평균 <strong>${Number(tg.goal5).toFixed(1)}등급</strong></p>
+        <p class="meta">목표 계산에 ${Number(tg.goal5).toFixed(1)}을 넣었어요. 위 '목표 계산'에서 남은 학기 필요 평균을 보세요.</p>`;
+    }
+    const r = targetScore(tg);
+    const T = tg.target.score;
+    let mine;
+    if (r.none) mine = '<p class="sub">성적을 넣으면 연세대식 교과 점수를 계산해요.</p>';
+    else if (r.missingAch) mine = `<p class="warn-text">성취도(A~E)도 넣어야 ${esc(tg.short)} 점수가 나와요. (성취도 빈 과목 ${r.missingAch}개)</p>`;
+    else {
+      mine = `<p class="uni-big">지금 내 ${esc(tg.short)} 추천형 교과 점수 <strong>${r.avg.toFixed(1)}점</strong> <span class="meta">/ 100</span></p>`;
+      const n0 = r.need(T[0]);
+      const n1 = r.need(T[1]);
+      if (!r.left) mine += `<p class="meta">수시 학기(3-1까지) 성적이 다 들어갔어요. 목표 범위 ${T[0]}~${T[1]}점.</p>`;
+      else if (r.avg >= T[0] && n0 <= r.avg) mine += `<p class="good-text">목표 범위(${T[0]}~${T[1]}점) 안이에요 → 지금 페이스 유지.</p>`;
+      else if (n0 > 100) mine += `<p class="warn-text">남은 과목 전부 1등급·A여도 어려워요 (남은 ${r.left}학기 평균 ${n0.toFixed(1)}점 필요).</p><p class="warn-text">추천형은 어려워요 → 종합인재형·논술을 함께 보세요.</p>`;
+      else {
+        mine += `<p>남은 ${r.left}학기 평균 <strong>${n0.toFixed(1)}점</strong>${n1 <= 100 ? ` (범위 위쪽 ${T[1]}점까지는 ${n1.toFixed(1)}점)` : ''}이 필요해요.</p>
+          <p class="meta">${esc(needWords(tg, n0))}</p>`;
+      }
+    }
+    if (r.eCount) mine += `<p class="warn-text">${esc(tg.score.bNote)}</p>`;
+    const res = tg.results.map((x) => `
+      <li class="${x.official ? '' : 'uni-gray'}">
+        <strong>${x.year} ${esc(x.route)}</strong> <span class="tag">${x.official ? '연세대 공식' : '집계 참고'}</span>
+        <div class="meta">${x.n}명${x.rate && x.rate !== '-' ? ` · 경쟁률 ${esc(x.rate)}` : ''}${x.c50 != null ? ` · 50%컷 ${x.c50.toFixed(2)}` : ''} · 70%컷 ${x.c70.toFixed(2)}</div>
+        <div class="meta">5등급으로 치면 대략 ${fiveOf(x.c70).text} (70%컷)</div>
+      </li>`).join('');
+    return `
+      <p class="meta">${esc(tg.basis)}</p>
+      <div class="uni-tscore">
+        ${mine}
+        <p class="meta">목표 범위(회사 추정): 5등급 평균 ${tg.target.grade5[0].toFixed(1)}~${tg.target.grade5[1].toFixed(1)} + 성취도 전부 A ≈ ${T[0]}~${T[1]}점. 근거: ${esc(tg.target.why)}.</p>
+        <p class="meta">점수 = 등급점수(1→70, 2→63, 3→45, 4→25, 5→0) + 성취도점수(A→30, B→27, C→20, D→10, E→0), 학점 가중평균. ${esc(tg.score.note)}</p>
+      </div>
+      <div class="uni-rules uni-warnbox"><strong>수능최저 주의</strong><p>${esc(tg.minimum)}</p></div>
+      <details class="uni-tdetail"${u.tOpen ? ' open' : ''} data-t-open="1">
+        <summary>전형별 인원·방법·수능최저</summary>
+        <ul class="list">${tg.routes.map((x) => `<li class="item"><div><strong>${esc(x.name)}</strong> <span class="tag">${x.n}명</span><div class="meta">${esc(x.how)}</div><div class="meta">수능최저: ${esc(x.min)}</div></div></li>`).join('')}</ul>
+        <p class="meta">${esc(tg.routeNote)}</p>
+      </details>
+      <h3>입시결과 (예전 9등급)</h3>
+      <ul class="uni-results">${res}</ul>
+      <p class="meta">${esc(tg.resultNote)} 9등급→5등급은 공식 환산표가 없어 회사가 추정한 범위예요.</p>
+      <p class="meta">할 일은 아래 '고1 할 일'의 ${esc(tg.short)} 칸에 있어요.</p>
+      <p class="meta">출처: ${tg.sources.map((s) => (s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a>` : esc(s.name))).join(' · ')}</p>`;
+  }
+
+  function targetCard() {
+    const tg = targetOf();
+    return `
+      <section class="card" id="uni-target">
+        <h2>목표 대학</h2>
+        ${targetPicker()}
+        ${tg ? targetBody(tg) : '<p class="sub">목표 대학·학과를 고르면 남은 학기에 무엇이 필요한지 보여 줘요.</p>'}
+        <p class="uni-note">참고용 · 합격 예측 아님</p>
       </section>`;
   }
 
@@ -578,7 +734,8 @@
       // 4) 주 1회 '밀린 것 채우기' 반나절 (그 주 마지막 공부 날)
       if (study.length >= 2) study[study.length - 1].type = 'catchup';
       // 3) 매주 1번 학종 시간 1시간 (그 주 첫 공부 날)
-      wk.hakjong = wi < W.hakjong.length ? W.hakjong[wi] : W.hakjongMore;
+      const hj = (targetOf() && targetOf().hakjong) || W.hakjong;
+      wk.hakjong = wi < hj.length ? hj[wi] : W.hakjongMore;
       const first = wk.days.find((d) => d.type === 'study');
       if (first) first.hakjong = true;
       wk.study = study.length;
@@ -737,12 +894,17 @@
 
   function todoCard() {
     const done = state.uniTodo || {};
-    const list = D.todos.filter((x) => u.filter === '전체' || x.cats.includes(u.filter) || x.cats.includes('공통'));
-    const count = D.todos.filter((x) => done[x.id]).length;
+    const tg = targetOf();
+    const extra = tg && tg.todos ? tg.todos.map((x) => Object.assign({ cats: [tg.short] }, x)) : [];
+    const filters = FILTERS.concat(extra.length ? [tg.short] : []);
+    if (!filters.includes(u.filter)) u.filter = '전체';
+    const every = D.todos.concat(extra);
+    const list = every.filter((x) => u.filter === '전체' || x.cats.includes(u.filter) || (x.cats.includes('공통') && u.filter !== tg?.short));
+    const count = every.filter((x) => done[x.id]).length;
     return `
       <section class="card" id="uni-todo">
-        <div class="plan-top"><h2>고1 할 일</h2><span class="meta">${count}/${D.todos.length}</span></div>
-        <div class="chips">${FILTERS.map((f) => `<button class="chip-btn${u.filter === f ? ' on' : ''}" data-action="uni-filter" data-id="${f}">${f}</button>`).join('')}</div>
+        <div class="plan-top"><h2>고1 할 일</h2><span class="meta">${count}/${every.length}</span></div>
+        <div class="chips">${filters.map((f) => `<button class="chip-btn${u.filter === f ? ' on' : ''}" data-action="uni-filter" data-id="${f}">${f}</button>`).join('')}</div>
         ${u.filter === '실기' ? '<p class="sub uni-todo-note">실기 전형은 전문 실기 준비가 따로 필요해요. 예체능 선생님과 상담하세요. 아래는 모든 전형 공통이에요.</p>' : ''}
         <ul class="list uni-todo">${list.map((x) => `
           <li class="item">
@@ -763,12 +925,12 @@
       </footer>`;
   }
 
-  const NAV = [['uni-grades', '내신'], ['uni-goal', '목표'], ['uni-cal', '일정'], ['uni-routes', '전형 지도'], ['uni-quiz', '전형 찾기'], ['uni-winter', '방학'], ['uni-todo', '할 일']];
+  const NAV = [['uni-grades', '내신'], ['uni-goal', '목표'], ['uni-target', '대학'], ['uni-cal', '일정'], ['uni-routes', '전형 지도'], ['uni-quiz', '전형 찾기'], ['uni-winter', '방학'], ['uni-todo', '할 일']];
 
   function render() {
     topBar();
     document.getElementById('uni-nav').innerHTML = NAV.map(([id, label]) => `<button class="chip-btn" data-action="uni-scroll" data-id="${id}">${label}</button>`).join('');
-    document.getElementById('view').innerHTML = banner() + glance() + gradeCard() + goalCard() + calCard() + nineCard() + routeCard() + quizCard() + winterCard() + todoCard() + foot();
+    document.getElementById('view').innerHTML = banner() + glance() + gradeCard() + goalCard() + targetCard() + calCard() + nineCard() + routeCard() + quizCard() + winterCard() + todoCard() + foot();
   }
 
   // ---------- 동작 ----------
@@ -879,6 +1041,33 @@
         save();
         break;
       }
+      case 'uni-target':
+        if (id === 'custom') {
+          u.tCustom = true;
+          u.tDraft = null;
+        } else {
+          u.tCustom = false;
+          if (id) state.target = { key: id };
+          else delete state.target;
+          save();
+        }
+        break;
+      case 'uni-target-save': {
+        const d = u.tDraft || {};
+        const goal5 = Number(d.goal5);
+        if (!String(d.univ || '').trim() || !(goal5 >= 1 && goal5 <= 5)) { toast('대학 이름과 1.0~5.0 사이 목표 평균을 넣어 주세요.'); return; }
+        state.target = { key: 'custom', univ: d.univ.trim(), major: String(d.major || '').trim(), goal5: Math.round(goal5 * 100) / 100 };
+        state.uniGoal = state.target.goal5; // 목표 계산에 연결
+        u.tCustom = false;
+        u.tDraft = null;
+        save();
+        toast(demo ? '예시 모드라 저장되지 않아요.' : '목표 대학을 저장했어요.');
+        break;
+      }
+      case 'uni-target-cancel':
+        u.tCustom = false;
+        u.tDraft = null;
+        break;
       case 'uni-w-hours':
         winterDraft().hours = Number(id);
         break;
@@ -973,6 +1162,12 @@
   // 성적 입력 칸: 바뀔 때마다 임시본에 적어 둔다 (저장을 눌러야 기록된다)
   function onField(e) {
     const el = e.target;
+    if (el.dataset && el.dataset.t) {
+      const t = state.target && state.target.key === 'custom' ? state.target : {};
+      if (!u.tDraft) u.tDraft = { univ: t.univ || '', major: t.major || '', goal5: t.goal5 || '' };
+      u.tDraft[el.dataset.t] = el.value;
+      return;
+    }
     if (el.dataset && el.dataset.w) {
       if (el.dataset.w === 'offAdd') u.wOffAdd = el.value;
       else if (el.value) winterDraft()[el.dataset.w] = el.value;
@@ -993,6 +1188,7 @@
   document.addEventListener('toggle', (e) => {
     const el = e.target;
     if (el.classList && el.classList.contains('uni-nine')) u.nineOpen = el.open;
+    if (el.classList && el.classList.contains('uni-tdetail')) u.tOpen = el.open;
     if (el.classList && el.classList.contains('uni-week')) {
       if (el.open) u.wOpen = Number(el.dataset.week);
       else if (u.wOpen === Number(el.dataset.week)) u.wOpen = null;
@@ -1012,7 +1208,7 @@
   }
 
   function resetUi() {
-    Object.assign(u, { wEdit: false, wDraft: null, wCopy: '', wOpen: null, wOffAdd: '',  sem: '1-1', editing: false, draft: null, openRoute: null, quizStep: null, quizAns: null, filter: '전체' });
+    Object.assign(u, { tCustom: false, tDraft: null, wEdit: false, wDraft: null, wCopy: '', wOpen: null, wOffAdd: '',  sem: '1-1', editing: false, draft: null, openRoute: null, quizStep: null, quizAns: null, filter: '전체' });
   }
 
   document.addEventListener('click', (e) => {
@@ -1031,7 +1227,7 @@
     }
   });
 
-  window.uni = { render, _calc: { sumOf, goalCalc, nineOf, scoreQuiz, groupOf, winterWeights, splitMinutes, winterPlan, phaseOf }, isDemo: () => !!demo, getState: () => state };
+  window.uni = { render, _calc: { sumOf, goalCalc, nineOf, scoreQuiz, groupOf, winterWeights, splitMinutes, winterPlan, phaseOf, fiveOf, targetScore }, isDemo: () => !!demo, getState: () => state };
   render();
 
   // 오프라인에서도 열리게. 실패해도 앱은 그대로 돈다 (미리보기 등)
