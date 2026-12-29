@@ -36,8 +36,8 @@
     if (!n) return '기타';
     if (/한국사/.test(n)) return '기타';
     if (/과학|물리|화학|생명|지구|융합과학/.test(n)) return '과학';
-    if (/국어|문학|화법|독서|작문|언어와매체|매체/.test(n)) return '국어';
     if (/영어|영미/.test(n)) return '영어';
+    if (/국어|문학|화법|독서|작문|언어와매체|매체/.test(n)) return '국어';
     if (/수학|대수|미적분|확률|기하|경제수학/.test(n)) return '수학';
     if (/사회|지리|윤리|정치|경제|법|세계사|동아시아사|역사|도덕/.test(n)) return '사회';
     return '기타';
@@ -126,7 +126,10 @@
     const g = goalCalc();
     const left = sunDays();
     let goalText = '<strong>-</strong><small>목표 고르기 ›</small>';
-    if (g.goal && g.need != null) goalText = `<strong>${g.need.toFixed(1)}</strong><small>목표 ${g.goal.toFixed(1)} · 남은 ${g.left}학기</small>`;
+    if (g.goal && g.need != null) {
+      const big = g.need < 1 ? '어려워요' : g.need > 5 ? '넉넉해요' : g.need.toFixed(1);
+      goalText = `<strong>${big}</strong><small>목표 ${g.goal.toFixed(1)} · 남은 ${g.left}학기</small>`;
+    }
     else if (g.goal && g.final != null) goalText = `<strong>${g.final.toFixed(2)}</strong><small>목표 ${g.goal.toFixed(1)} · 수시 학기 끝</small>`;
     else if (g.goal) goalText = `<strong>${g.goal.toFixed(1)}</strong><small>성적을 넣으면 계산돼요</small>`;
     return `
@@ -197,9 +200,9 @@
     if (g.goal && g.need == null && g.final == null) msg = '<p class="sub">성적을 넣으면 계산돼요.</p>';
     else if (g.final != null) msg = `<p class="sub">수시 학기(3-1까지) 성적이 다 들어갔어요. 최종 ${g.final.toFixed(2)}등급.</p>`;
     else if (g.need != null) {
-      msg = `<p class="uni-big">남은 ${g.left}학기 평균 <strong>${g.need.toFixed(1)}등급</strong>이 필요해요</p>`;
-      if (g.need < 1) msg += '<p class="warn-text">남은 학기 전부 1등급이어도 어려워요.</p>';
-      else if (g.need > 5) msg += '<p class="good-text">이미 넉넉해요.</p>';
+      if (g.need < 1) msg = '<p class="uni-big warn-text">남은 학기 전부 1등급이어도 어려워요</p>';
+      else if (g.need > 5) msg = '<p class="uni-big good-text">이미 넉넉해요</p>';
+      else msg = `<p class="uni-big">남은 ${g.left}학기 평균 <strong>${g.need.toFixed(1)}등급</strong>이 필요해요</p>`;
     }
     return `
       <section class="card" id="uni-goal">
@@ -226,7 +229,7 @@
     return `
       <section class="card" id="uni-cal">
         <h2>입시 달력</h2>
-        <p class="sub">${D.year}학년도 대입 (지금 고1)</p>
+        <p class="sub">${D.year}학년도 대입 (예정)</p>
         <ul class="list uni-cal">${items.map((x) => {
           const past = (x.to || x.from) < t;
           const dd = diffDays(t, x.from);
@@ -258,12 +261,14 @@
     return `<span class="uni-icons">${D.looks.map((name, i) => `<span class="uni-ic${look[i] === 2 ? ' on' : look[i] === 1 ? ' half' : ''}">${name} ${SYM[look[i]]}</span>`).join('')}</span>`;
   }
 
+  const f1 = (v) => Number(v).toFixed(1);
+
   function shareBars() {
     const sh = D.share;
     return `
       <div class="uni-share">
-        <p class="meta">수시 비중: 전국 ${sh.susiAll}% (${sh.susiAllPeople.toLocaleString()}명) · 수도권 약 ${sh.susiMetro}%. 정시는 전국 ${sh.jeongsiAll}%.</p>
-        <p class="meta">수시 안에서 전형별 비중 <span class="uni-key"><i class="all"></i>전국 <i class="metro"></i>수도권</span></p>
+        <p class="meta">2028학년도 기준 수시 비중: 전국 ${f1(sh.susiAll)}% (${sh.susiAllPeople.toLocaleString()}명) · 수도권 약 ${f1(sh.susiMetro)}%. 정시는 전국 ${f1(sh.jeongsiAll)}%.</p>
+        <p class="meta">수시 안에서 전형별 비중 (2028학년도 기준) <span class="uni-key"><i class="all"></i>전국 <i class="metro"></i>수도권</span></p>
         ${sh.rows.map((r) => `
           <div class="uni-bar-row">
             <span>${r.name}</span>
@@ -271,7 +276,7 @@
               <div class="progress thin"><div style="width:${r.all}%"></div></div>
               ${r.metro != null ? `<div class="progress thin metro"><div style="width:${r.metro}%"></div></div>` : ''}
             </div>
-            <small>${r.all}%${r.metro != null ? `<br>${r.metro}%` : ''}</small>
+            <small>${f1(r.all)}%${r.metro != null ? `<br>${f1(r.metro)}%` : ''}</small>
           </div>`).join('')}
       </div>`;
   }
