@@ -335,7 +335,7 @@
     const done = SUSI_SEMS.filter((k) => sumOf(grades()[k] || []).c > 0);
     const rows = allRows(done);
     const graded = rows.filter(hasGrade);
-    const missingAch = graded.filter((r) => !sc.ach[r.ach]).length;
+    const missingAch = graded.filter((r) => sc.ach[r.ach] == null).length;
     const eCount = rows.filter((r) => !hasGrade(r) && r.ach === 'E').length;
     if (!graded.length) return { none: true, eCount };
     if (missingAch) return { missingAch, eCount };
@@ -421,7 +421,7 @@
       <li class="${x.official ? '' : 'uni-gray'}">
         <strong>${x.year} ${esc(x.route)}</strong> <span class="tag">${x.official ? '연세대 공식' : '집계 참고'}</span>
         <div class="meta">${x.n}명${x.rate && x.rate !== '-' ? ` · 경쟁률 ${esc(x.rate)}` : ''}${x.c50 != null ? ` · 50%컷 ${x.c50.toFixed(2)}` : ''} · 70%컷 ${x.c70.toFixed(2)}</div>
-        <div class="meta">5등급으로 치면 대략 ${fiveOf(x.c70).text} (70%컷)</div>
+        <div class="meta">5등급으로 치면 ${fiveOf(x.c70).text} (70%컷)</div>
       </li>`).join('');
     return `
       <p class="meta">${esc(tg.basis)}</p>
@@ -755,7 +755,15 @@
     const pv = graded ? (weak.find((x) => ['국어', '영어', '수학'].includes(x)) || '수학') : '수학';
     if (previewStart) keys.push(`고2 ${W.preview[pv]} 예습 시작 (${prettyDate(previewStart)}부터, 학교 편성표 확인)`);
     if (mockStart) keys.push(`3월 학력평가 대비 ${mockDays >= 14 ? `${Math.round(mockDays / 7)}주` : `${mockDays}일`} (${prettyDate(mockStart)}부터)`);
-    return { set: JSON.parse(JSON.stringify(set)), w, why, daily, weeks, keys, graded, made: today() };
+    return { set: JSON.parse(JSON.stringify(set)), w, why, daily, weeks, keys, graded, made: today(), sig: winterSig() };
+  }
+
+  // 계획을 만들 때 쓴 입력(성적·목표·목표 대학). 달라지면 "다시 짜기"를 안내한다
+  function winterSig() {
+    const g = grades();
+    const rows = SEMS.map((k) => (g[k] || []).map((r) => [r.name, r.credit, r.grade, r.ach]));
+    const t = state.target || null;
+    return JSON.stringify({ rows, goal: Number(state.uniGoal) || null, target: t && [t.key, t.goal5 || null] });
   }
 
   function winterSet() {
@@ -859,15 +867,20 @@
 
   function winterCard() {
     if (demo && !state.winter) state.winter = { set: winterDefaults(), plan: null };
-    if (demo && !state.winter.plan) state.winter.plan = winterPlan(state.winter.set);
+    // 예시 모드는 그릴 때마다 다시 계산 (성적·목표를 바꿔 보면 바로 따라온다)
+    if (demo) state.winter.plan = winterPlan(state.winter.set);
     const plan = state.winter && state.winter.plan;
+    const stale = !demo && plan && plan.sig !== winterSig();
+    const dropped = plan ? GROUPS.filter((x) => !plan.daily[x]) : [];
     const noGrades = overallAvg() == null;
     let body;
     if (!plan || u.wEdit) {
       body = `${noGrades ? '<p class="warn-text">성적을 먼저 넣으면 내게 맞게 짜 줘요. 지금은 기본 계획으로 짜요.</p>' : '<p class="sub">넣은 성적의 국·영·수·사·과 평균과 목표를 보고 과목별 시간을 나눠요.</p>'}${winterForm()}`;
     } else {
       body = `
+        ${stale ? '<div class="uni-rules uni-warnbox uni-stale"><p>성적·목표가 바뀌었어요. 이 계획은 바뀌기 전 기준이에요.</p><button class="btn small" data-action="uni-w-remake">다시 짜기</button></div>' : ''}
         ${plan.graded ? '' : '<p class="warn-text">성적을 먼저 넣으면 내게 맞게 짜 줘요. 지금은 기본 계획이에요.</p>'}
+        ${dropped.length ? `<p class="meta">이번 계획에서는 ${dropped.join('·')}${(dropped[dropped.length - 1].charCodeAt(1) - 0xac00) % 28 ? '이' : '가'} 빠졌어요 (하루 시간을 늘리면 들어가요).</p>` : ''}
         <div class="uni-rules">
           <strong>이번 방학 핵심 3가지</strong>
           <ol>${plan.keys.map((k) => `<li>${esc(k)}</li>`).join('')}</ol>
@@ -1106,6 +1119,15 @@
         rerender();
         document.getElementById('uni-winter').scrollIntoView({ block: 'start', behavior: 'smooth' });
         return;
+      }
+      case 'uni-w-remake': {
+        // 같은 방학 설정으로 지금 성적·목표에 맞춰 다시 짠다
+        const set = winterSet();
+        state.winter = { set, plan: winterPlan(set) };
+        u.wCopy = '';
+        save();
+        toast('지금 성적·목표로 다시 짰어요.');
+        break;
       }
       case 'uni-w-edit':
         u.wEdit = true;
