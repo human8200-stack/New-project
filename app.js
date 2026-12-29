@@ -2939,7 +2939,8 @@ function renderSettings() {
       <p class="sub">모든 기록을 지우고 처음 화면으로 돌아가요.</p>
       <button class="btn bad" data-action="reset">모두 지우기</button>
     </section>
-    <p class="meta app-version">버전 ${APP_VERSION} · <button class="linklike small" data-action="force-update">새 버전 받기</button> (기록은 그대로예요)</p>`;
+    <p class="meta app-version">버전 ${APP_VERSION} · <button class="linklike small" data-action="force-update">새 버전 받기</button> (기록은 그대로예요)</p>
+    <p class="meta app-version"><a href="./uni/" target="_blank" rel="noopener">🎓 진학 길잡이 (따로 앱)</a></p>`;
 }
 
 // ---------- 화면: 수행평가 ----------
@@ -3206,7 +3207,6 @@ function loginSyncCard(c) {
 const VIEWS = {
   today: renderToday, plan: renderPlanTab, review: renderReviewTab,
   projects: renderProjects, analysis: renderAnalysis, settings: renderSettings,
-  uni: () => (window.uni ? window.uni.render() : ''), // 진학 탭 (uni.js)
 };
 const MORE_TABS = [];
 
@@ -3305,10 +3305,6 @@ document.addEventListener('click', async (e) => {
   const { action, id } = el.dataset;
   if (action.startsWith('drowsy-') && window.drowsy) {
     await window.drowsy.action(action, el);
-    return;
-  }
-  if (action.startsWith('uni-') && window.uni) {
-    await window.uni.action(action, el);
     return;
   }
   let changed = true;
@@ -3420,9 +3416,10 @@ document.addEventListener('click', async (e) => {
       (async () => {
         try {
           const regs = navigator.serviceWorker ? await navigator.serviceWorker.getRegistrations() : [];
-          await Promise.all(regs.map((r) => r.unregister()));
+          // 같은 주소의 진학 길잡이(uni/) 앱은 건드리지 않는다
+          await Promise.all(regs.filter((r) => !/\/uni\/$/.test(r.scope)).map((r) => r.unregister()));
           const keys = window.caches ? await caches.keys() : [];
-          await Promise.all(keys.map((k) => caches.delete(k)));
+          await Promise.all(keys.filter((k) => !k.startsWith('uni-')).map((k) => caches.delete(k)));
         } catch (e) { /* 그래도 새로 연다 */ }
         location.reload();
       })();

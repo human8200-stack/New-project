@@ -141,16 +141,6 @@ window.DEMO_STATE = function buildDemo(base) {
       { type: '서술형', topic: '인수분해', q: 'x⁴ − 5x² + 4를 인수분해하고, 그 과정을 쓰시오.', answer: '(x − 1)(x + 1)(x − 2)(x + 2)', explain: 'x² = t로 치환하면 t² − 5t + 4 = (t − 1)(t − 4). 다시 x²를 넣고 합차 공식으로 한 번 더 인수분해.', point: '치환 인수분해는 서술형 단골', picked: null, result: null },
     ],
   }];
-  // 진학 탭 예시 성적 (가상의 값)
-  const g = (name, credit, grade, ach) => ({ name, credit, grade, ach });
-  base.grades = {
-    '1-1': [g('공통국어1', 4, 2, 'A'), g('공통수학1', 4, 2, 'A'), g('공통영어1', 4, 1, 'A'), g('통합사회1', 4, 2, 'A'),
-      g('통합과학1', 4, 3, 'B'), g('한국사1', 3, 1, 'A'), g('과학탐구실험1', 1, null, 'A')],
-    '1-2': [g('공통국어2', 4, 2, 'A'), g('공통수학2', 4, 3, 'B'), g('공통영어2', 4, 1, 'A'), g('통합사회2', 4, 1, 'A'),
-      g('통합과학2', 4, 2, 'A'), g('한국사2', 3, 2, 'A'), g('과학탐구실험2', 1, null, 'A')],
-  };
-  base.uniGoal = 1.8;
-  base.uniTodo = { 't-grade': true };
   base.setupDone = true;
   base.updatedAt = 0;
   return base;

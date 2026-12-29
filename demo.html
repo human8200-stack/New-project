@@ -31,7 +31,7 @@
       const doc = new DOMParser().parseFromString(html, 'text/html');
       doc.querySelectorAll('script').forEach((s) => s.remove());
       document.getElementById('demo-app').replaceWith(...doc.body.childNodes);
-      for (const src of ['planner.js', 'seed.js', 'demo.js', 'app.js', 'drowsy.js', 'uni-data.js', 'uni.js']) {
+      for (const src of ['planner.js', 'seed.js', 'demo.js', 'app.js', 'drowsy.js']) {
         await new Promise((resolve, reject) => {
           const s = document.createElement('script');
           s.src = src;

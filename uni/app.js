@@ -1,11 +1,10 @@
 'use strict';
-// ---------- 진학 탭 ----------
-// 내 내신 평균, 목표 계산, 입시 달력, 수시 전형 지도, 나에게 맞는 전형 찾기, 고1 할 일.
-// - 사실 자료(숫자·일정·전형 설명)는 uni-data.js에 있다.
-// - 성적은 이 기기와 가족 동기화(state)에만 저장한다. AI로 보내지 않는다.
+// ---------- 진학 길잡이 ----------
+// 공부 루틴과 따로 쓰는 앱. 내 내신 평균, 목표 계산, 입시 달력, 수시 전형 지도, 나에게 맞는 전형 찾기, 고1 할 일.
+// - 사실 자료(숫자·일정·전형 설명)는 data.js에 있다.
+// - 성적은 이 기기(localStorage)에만 저장한다. 로그인·동기화·AI 없음.
+// - 예시 모드는 가짜 성적을 화면에만 보여 주고 진짜 저장은 건드리지 않는다.
 // - 참고용이다. 합격 예측이 아니다.
-// app.js의 전역(state, save, toast, esc, today, diffDays, prettyDate)을 쓴다. app.js 다음에 불러온다.
-/* global state, save, toast, esc, today, diffDays, prettyDate */
 (function () {
   const D = window.UNI_DATA;
   const SEMS = ['1-1', '1-2', '2-1', '2-2', '3-1', '3-2'];
@@ -14,6 +13,78 @@
   const GROUPS = ['국어', '영어', '수학', '사회', '과학'];
   const SYM = ['○', '△', '●'];
   const FILTERS = ['전체', '교과', '종합', '논술', '실기'];
+
+  // ---------- 저장 (이 기기 안에만) ----------
+  // 공부 루틴(IndexedDB 'study-routine')과 겹치지 않는 이름
+  const STORE_KEY = 'uni-guide-state';
+  let real = loadReal();
+  let demo = /[?&]demo=1\b/.test(location.search) ? demoState() : null;
+  let state = demo || real;
+
+  function loadReal() {
+    try {
+      const v = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+      if (v && typeof v === 'object') return v;
+    } catch (e) { /* 못 읽으면 빈 상태로 */ }
+    return { grades: {}, uniGoal: null, uniQuiz: null, uniTodo: {} };
+  }
+
+  function save() {
+    if (demo) return; // 예시 모드는 저장하지 않는다
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(real));
+    } catch (e) {
+      toast('저장하지 못했어요. 개인정보 보호 모드인지 확인해 주세요.');
+    }
+  }
+
+  // 예시용 가짜 성적 (실제 학생 기록 아님)
+  function demoState() {
+    const g = (name, credit, grade, ach) => ({ name, credit, grade, ach });
+    return {
+      grades: {
+        '1-1': [g('공통국어1', 4, 2, 'A'), g('공통수학1', 4, 2, 'A'), g('공통영어1', 4, 1, 'A'), g('통합사회1', 4, 2, 'A'),
+          g('통합과학1', 4, 3, 'B'), g('한국사1', 3, 1, 'A'), g('과학탐구실험1', 1, null, 'A')],
+        '1-2': [g('공통국어2', 4, 2, 'A'), g('공통수학2', 4, 3, 'B'), g('공통영어2', 4, 1, 'A'), g('통합사회2', 4, 1, 'A'),
+          g('통합과학2', 4, 2, 'A'), g('한국사2', 3, 2, 'A'), g('과학탐구실험2', 1, null, 'A')],
+      },
+      uniGoal: 1.8,
+      uniQuiz: null,
+      uniTodo: { 't-grade': true },
+    };
+  }
+
+  // ---------- 작은 도구 ----------
+
+  const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+  function toKey(d) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+  function today() {
+    return toKey(new Date());
+  }
+  function parse(key) {
+    const [y, m, d] = key.split('-').map(Number);
+    return new Date(y, m - 1, d);
+  }
+  function diffDays(from, to) {
+    return Math.round((parse(to) - parse(from)) / 86400000);
+  }
+  function prettyDate(key) {
+    const d = parse(key);
+    return `${d.getMonth() + 1}/${d.getDate()}(${WEEKDAYS[d.getDay()]})`;
+  }
+  function toast(msg) {
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.setAttribute('role', 'status');
+    el.textContent = msg;
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 2600);
+  }
 
   // 화면에만 쓰는 상태 (저장하지 않는다)
   const u = {
@@ -112,13 +183,27 @@
 
   // ---------- 화면 조각 ----------
 
-  function head() {
+  function topBar() {
     const left = sunDays();
+    const dd = document.getElementById('dday');
+    dd.hidden = left < 0;
+    dd.textContent = `수능 D-${left || 'Day'}`;
+  }
+
+  function hasAny(st) {
+    return Object.keys(st.grades || {}).some((k) => (st.grades[k] || []).length) || !!st.uniGoal || !!st.uniQuiz || Object.keys(st.uniTodo || {}).length > 0;
+  }
+
+  function banner() {
+    if (demo) return '<div class="uni-demo-bar"><span>예시 화면이에요. 가짜 성적이라 저장되지 않아요.</span><button class="btn" data-action="uni-demo-off">예시 끄기</button></div>';
+    if (hasAny(real)) return '';
     return `
-      <div class="plan-top uni-head">
-        <h2>진학</h2>
-        ${left >= 0 ? `<span class="dday">수능 D-${left || 'Day'}</span>` : ''}
-      </div>`;
+      <section class="card uni-welcome">
+        <h2>진학 길잡이</h2>
+        <p>내 내신 평균, 목표까지 남은 학기, 수시 전형 8가지를 한 화면에서 봐요.</p>
+        <button class="btn primary wide" data-action="uni-demo-on">예시로 둘러보기</button>
+        <p class="meta" style="margin-top:8px">예시는 가짜 성적이에요. 내 성적은 아래 "성적 넣기"로 넣어요.</p>
+      </section>`;
   }
 
   function glance() {
@@ -215,12 +300,7 @@
 
   function calCard() {
     const t = today();
-    const exams = {};
-    (state.subjects || []).forEach((s) => {
-      if (s.examDate && s.examDate >= t) (exams[s.examDate] = exams[s.examDate] || []).push(s.name);
-    });
-    const school = Object.keys(exams).sort().slice(0, 4).map((d) => ({ from: d, name: `학교 시험 (${exams[d].join(', ')})`, school: true }));
-    const items = school.concat(D.calendar.map((x) => Object.assign({}, x)));
+    const items = D.calendar.map((x) => Object.assign({}, x));
     items.sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
     const dateText = (x) => {
       const y = x.from.slice(0, 4);
@@ -233,7 +313,7 @@
         <ul class="list uni-cal">${items.map((x) => {
           const past = (x.to || x.from) < t;
           const dd = diffDays(t, x.from);
-          return `<li class="item${past ? ' uni-past' : ''}"><div><strong>${esc(x.name)}</strong><div class="meta">${dateText(x)}</div></div>${!past && dd >= 0 ? `<span class="tag${x.school ? ' warn' : ''}">D-${dd || 'Day'}</span>` : ''}</li>`;
+          return `<li class="item${past ? ' uni-past' : ''}"><div><strong>${esc(x.name)}</strong><div class="meta">${dateText(x)}</div></div>${!past && dd >= 0 ? `<span class="tag">D-${dd || 'Day'}</span>` : ''}</li>`;
         }).join('')}</ul>
         <p class="meta">언론 보도 기준 예정 일정이에요. 확정은 대교협 발표를 확인하세요.</p>
       </section>`;
@@ -421,17 +501,22 @@
         <p>출처</p>
         <ul>${D.sources.map((s) => `<li>${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a>` : esc(s.name)}</li>`).join('')}</ul>
         <p>${esc(D.basis)}</p>
+        <p class="uni-local">성적은 이 기기에만 저장돼요. 로그인·동기화 없이, 어디로도 보내지 않아요.</p>
       </footer>`;
   }
 
+  const NAV = [['uni-grades', '내 내신'], ['uni-goal', '목표'], ['uni-cal', '일정'], ['uni-routes', '전형 지도'], ['uni-quiz', '전형 찾기'], ['uni-todo', '할 일']];
+
   function render() {
-    return head() + glance() + gradeCard() + goalCard() + calCard() + nineCard() + routeCard() + quizCard() + todoCard() + foot();
+    topBar();
+    document.getElementById('uni-nav').innerHTML = NAV.map(([id, label]) => `<button class="chip-btn" data-action="uni-scroll" data-id="${id}">${label}</button>`).join('');
+    document.getElementById('view').innerHTML = banner() + glance() + gradeCard() + goalCard() + calCard() + nineCard() + routeCard() + quizCard() + todoCard() + foot();
   }
 
   // ---------- 동작 ----------
 
   function rerender() {
-    return window.app.render();
+    render();
   }
 
   function openSem(k) {
@@ -440,7 +525,7 @@
     u.draft = (grades()[k] || []).map((r) => Object.assign({}, r));
   }
 
-  async function action(name, el) {
+  function action(name, el) {
     const id = el.dataset.id;
     switch (name) {
       case 'uni-scroll': {
@@ -482,17 +567,17 @@
         else delete grades()[u.sem];
         u.editing = false;
         u.draft = null;
-        await save();
-        toast(`${u.sem} 성적을 저장했어요.`);
+        save();
+        toast(demo ? '예시 모드라 저장되지 않아요.' : `${u.sem} 성적을 저장했어요.`);
         break;
       }
       case 'uni-goal':
         state.uniGoal = Number(id);
-        await save();
+        save();
         break;
       case 'uni-route-todo':
         u.filter = FILTERS.includes(id) ? id : '전체';
-        await rerender();
+        rerender();
         document.getElementById('uni-todo').scrollIntoView({ block: 'start', behavior: 'smooth' });
         return;
       case 'uni-quiz-start':
@@ -520,9 +605,9 @@
         state.uniQuiz = { answers, result: scoreQuiz(answers), date: today() };
         u.quizStep = null;
         u.quizAns = null;
-        await save();
-        toast('결과를 저장했어요.');
-        await rerender();
+        save();
+        toast(demo ? '예시 모드라 저장되지 않아요.' : '결과를 저장했어요.');
+        rerender();
         document.getElementById('uni-quiz').scrollIntoView({ block: 'start', behavior: 'smooth' });
         return;
       }
@@ -533,13 +618,29 @@
         state.uniTodo = state.uniTodo || {};
         if (state.uniTodo[id]) delete state.uniTodo[id];
         else state.uniTodo[id] = true;
-        await save();
+        save();
         break;
       }
+      case 'uni-demo-on':
+        demo = demoState();
+        state = demo;
+        resetUi();
+        rerender();
+        window.scrollTo(0, 0);
+        return;
+      case 'uni-demo-off':
+        demo = null;
+        state = real;
+        resetUi();
+        if (/[?&]demo=1/.test(location.search)) history.replaceState(null, '', location.pathname);
+        rerender();
+        window.scrollTo(0, 0);
+        toast('예시를 껐어요. 내 기록으로 돌아왔어요.');
+        return;
       default:
         return;
     }
-    await rerender();
+    rerender();
   }
 
   // 성적 입력 칸: 바뀔 때마다 임시본에 적어 둔다 (저장을 눌러야 기록된다)
@@ -569,5 +670,31 @@
     }
   }, true);
 
-  window.uni = { render, action, _calc: { sumOf, goalCalc, nineOf, scoreQuiz, groupOf } };
+  function resetUi() {
+    Object.assign(u, { sem: '1-1', editing: false, draft: null, openRoute: null, quizStep: null, quizAns: null, filter: '전체' });
+  }
+
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-action]');
+    if (!el || el.tagName === 'INPUT' || el.tagName === 'SELECT') return;
+    action(el.dataset.action, el);
+  });
+
+  // 다른 탭에서 같은 앱을 고치면 따라간다
+  window.addEventListener('storage', (e) => {
+    if (e.key !== STORE_KEY) return;
+    real = loadReal();
+    if (!demo) {
+      state = real;
+      if (!u.editing) rerender();
+    }
+  });
+
+  window.uni = { render, _calc: { sumOf, goalCalc, nineOf, scoreQuiz, groupOf }, isDemo: () => !!demo, getState: () => state };
+  render();
+
+  // 오프라인에서도 열리게. 실패해도 앱은 그대로 돈다 (미리보기 등)
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' }).catch(() => {});
+  }
 }());
