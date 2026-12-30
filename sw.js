@@ -1,6 +1,6 @@
 // 오프라인에서도 열리도록 앱 파일을 캐시한다 (네트워크 우선)
 // app.js의 APP_VERSION과 같이 올린다
-const CACHE = 'study-routine-v55';
+const CACHE = 'study-routine-v56';
 // 졸음 알림의 얼굴 인식 파일(약 18MB)은 앱 버전과 따로 둔다. MediaPipe 버전이 바뀔 때만 새로 받는다
 const MP_CACHE = 'mediapipe-1.5.0';
 const FILES = ['./', 'index.html', 'style.css', 'planner.js', 'seed.js', 'app.js', 'drowsy.js', 'sounds/silence.wav', 'sounds/alarm.wav', 'firebase-config.js', 'cloud.js', 'sync.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png', 'vendor/anthropic-sdk.mjs'];
@@ -10,8 +10,9 @@ self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
+// 같은 주소의 다른 앱(진학 길잡이 uni/)의 캐시는 건드리지 않는다
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== MP_CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => (k.startsWith('study-routine-') && k !== CACHE) || (k.startsWith('mediapipe-') && k !== MP_CACHE)).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 self.addEventListener('fetch', (e) => {

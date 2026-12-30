@@ -66,7 +66,7 @@ function freshState() {
 }
 
 // sw.js의 CACHE 이름과 같이 올린다. 설정 맨 아래에 보여서 휴대폰이 새 버전인지 알 수 있다
-const APP_VERSION = 'v55';
+const APP_VERSION = 'v56';
 
 let state;
 const ui = { revealed: null, tab: 'today', openForm: null, openBook: null, openSubject: null, setup: false, planView: 'exam', popup: false };
@@ -2939,7 +2939,8 @@ function renderSettings() {
       <p class="sub">모든 기록을 지우고 처음 화면으로 돌아가요.</p>
       <button class="btn bad" data-action="reset">모두 지우기</button>
     </section>
-    <p class="meta app-version">버전 ${APP_VERSION} · <button class="linklike small" data-action="force-update">새 버전 받기</button> (기록은 그대로예요)</p>`;
+    <p class="meta app-version">버전 ${APP_VERSION} · <button class="linklike small" data-action="force-update">새 버전 받기</button> (기록은 그대로예요)</p>
+    <p class="meta app-version"><a href="./uni/" target="_blank" rel="noopener">🎓 진학 길잡이 (따로 앱)</a></p>`;
 }
 
 // ---------- 화면: 수행평가 ----------
@@ -3415,9 +3416,10 @@ document.addEventListener('click', async (e) => {
       (async () => {
         try {
           const regs = navigator.serviceWorker ? await navigator.serviceWorker.getRegistrations() : [];
-          await Promise.all(regs.map((r) => r.unregister()));
+          // 같은 주소의 진학 길잡이(uni/) 앱은 건드리지 않는다
+          await Promise.all(regs.filter((r) => !/\/uni\/$/.test(r.scope)).map((r) => r.unregister()));
           const keys = window.caches ? await caches.keys() : [];
-          await Promise.all(keys.map((k) => caches.delete(k)));
+          await Promise.all(keys.filter((k) => !k.startsWith('uni-')).map((k) => caches.delete(k)));
         } catch (e) { /* 그래도 새로 연다 */ }
         location.reload();
       })();
